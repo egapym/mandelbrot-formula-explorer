@@ -17,14 +17,33 @@ const idleWorkers = []
 let nextRunnerId = 0
 
 async function acquireWorker() {
-  return idleWorkers.pop() || createWorkerFrom('buddhabrotWorker.mjs', { type: 'module' })
+  return idleWorkers.pop() || createBuddhabrotWorker()
+}
+
+async function createBuddhabrotWorker() {
+  const worker = await createWorkerFrom('buddhabrotWorker.mjs', { type: 'module' })
+  worker.onerror = () => {
+    const index = idleWorkers.indexOf(worker)
+    if (index >= 0) idleWorkers.splice(index, 1)
+    worker.terminate()
+  }
+  return worker
+}
+
+export async function prepareBuddhabrotWorkers(workerCount) {
+  const missing = Math.max(0, workerCount - idleWorkers.length)
+  await Promise.allSettled(Array.from({ length: missing }, async () => {
+    idleWorkers.push(await createBuddhabrotWorker())
+  }))
 }
 
 function releaseWorker(worker) {
+  worker.onmessage = null
   try {
-    // Wait for the worker's message handler to stop its active job before
-    // allowing another runner to acquire it from the pool.
-    worker.postMessage({ cmd: 'stop', releaseToPool: true })
+    // The next start is delivered after this stop on the same Worker.
+    // Job IDs keep any queued replies from reaching the new runner.
+    worker.postMessage({ cmd: 'stop' })
+    idleWorkers.push(worker)
   } catch (_e) {
     // A worker that is no longer usable must not be put back in the pool.
     try {
@@ -165,7 +184,7 @@ export class BuddhabrotRunner {
     const creates = []
     for (let i = 0; i < this.workerCount; i++) {
       const p = acquireWorker()
-      .then((w) => {
+        .then((w) => {
           // terminate() can run while an asynchronously created worker is
           // still loading.  Return that worker to the pool instead of leaking
           // it or attaching it to a disposed runner.
@@ -173,19 +192,7 @@ export class BuddhabrotRunner {
             releaseWorker(w)
             return null
           }
-          const handleMessage = (e) => {
-            if (e.data?.type === 'released') {
-              idleWorkers.push(w)
-              return
-            }
-            this._onWorkerMessage(e)
-          }
-          w.onmessage = handleMessage
-          w.onerror = () => {
-            const idx = idleWorkers.indexOf(w)
-            if (idx >= 0) idleWorkers.splice(idx, 1)
-            try { w.terminate() } catch (_e) {}
-          }
+          w.onmessage = (e) => this._onWorkerMessage(e)
           this.workers.push(w)
           return w
         })

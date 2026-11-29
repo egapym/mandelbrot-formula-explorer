@@ -15,14 +15,14 @@ Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { ha
 globalThis.location = { href: 'http://localhost/' }
 
 class FakeWorker {
+  static instances = []
+
   constructor() {
     this.messages = []
+    FakeWorker.instances.push(this)
   }
   postMessage(message) {
     this.messages.push(message)
-    if (message.cmd === 'stop' && message.releaseToPool) {
-      setTimeout(() => this.onmessage?.({ data: { type: 'released' }, target: this }), 0)
-    }
   }
   terminate() {}
 }
@@ -31,7 +31,7 @@ globalThis.fetch = async () => ({ ok: true, text: async () => '' })
 URL.createObjectURL = () => 'blob:fake-worker'
 globalThis.Worker = FakeWorker
 
-const { BuddhabrotRunner } = await import('../buddhabrot.mjs')
+const { BuddhabrotRunner, prepareBuddhabrotWorkers } = await import('../buddhabrot.mjs')
 const makeRunner = (onComplete) => new BuddhabrotRunner({
   workerCount: 1,
   width: 2,
@@ -40,11 +40,14 @@ const makeRunner = (onComplete) => new BuddhabrotRunner({
 })
 
 let completed = 0
+await prepareBuddhabrotWorkers(1)
+assert.equal(FakeWorker.instances.length, 1)
 const first = makeRunner(() => completed++)
 assert.equal(first.renderPointBatchSize, 64, 'Initial default batch size changed')
 await first._workersReady
 await first.start({ samples: 10 })
 const worker = first.workers[0]
+assert.equal(worker, FakeWorker.instances[0], 'first render did not use the prepared worker')
 assert.equal(worker.messages.at(-1).renderPointBatchSize, 10, 'Start did not clamp batch size to assigned samples')
 first.setRenderPointBatchSize(1)
 assert.equal(worker.messages.at(-1).cmd, 'setPointBatchSize')
@@ -57,7 +60,7 @@ first.setRenderPointBatchSize(NaN)
 assert.equal(first.renderPointBatchSize, 10)
 const oldJobId = first._currentJobId
 first.terminate()
-await new Promise((resolve) => setTimeout(resolve, 5))
+assert.equal(worker.messages.at(-1).cmd, 'stop')
 
 const second = makeRunner(() => completed++)
 await second._workersReady

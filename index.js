@@ -8,7 +8,7 @@ import {
 } from './animation.mjs'
 import { AnimationGpuSession } from './animationGpuSession.mjs'
 import { AnimationBuddhabrotSession } from './animationBuddhabrotSession.mjs'
-import { BuddhabrotRunner, createBuddhaRunner } from './buddhabrot.mjs'
+import { BuddhabrotRunner, createBuddhaRunner, prepareBuddhabrotWorkers } from './buddhabrot.mjs'
 import { BuddhabrotRealtimeRenderer, getBuddhabrotFrameTransform } from './buddhabrotRealtime.mjs'
 import { BuddhabrotContinuousRunner, CONTINUOUS_SAMPLES } from './buddhabrotContinuous.mjs'
 import { FixedBuddhabrotSamples, getInitialBuddhabrotSamplingRange } from './buddhabrotSampling.mjs'
@@ -4323,9 +4323,8 @@ async function startBuddhaRender({
       })
     }
 
-    // factory がまだ使えない場合は CPU runner をその場で作る
     try {
-      buddhaRunner = new BuddhabrotRunner({
+      const runnerOptions = {
         workerCount: Math.max(1, DEFAULT_WORKER_COUNT),
         width: targetCanvas.width,
         height: targetCanvas.height,
@@ -4468,7 +4467,15 @@ async function startBuddhaRender({
             })
           }
         },
-      })
+      }
+      const runner = wantGpu && historyGpuSupported
+        ? await createBuddhaRunner({ ...runnerOptions, useGpu: true })
+        : new BuddhabrotRunner(runnerOptions)
+      if (abortIfBuddhaRenderCanceled()) {
+        runner.terminate?.()
+        return
+      }
+      buddhaRunner = runner
     } catch (e) {
       console.error('index.js: error creating buddhaRunner', e?.message ? e.message : e, e)
     }
@@ -4507,56 +4514,6 @@ async function startBuddhaRender({
   buddhaLockedByFractalChange = false
   // view トグルはここでは有効化せず、描画完了時に有効化する
 
-  // GPU 優先なら、start() 前に GPU runner を一度だけ作って差し替える。
-  // runner 作成をここへ集約し、連続実行時に同一要求から複数の GPU runner が
-  // 非同期に起動・破棄し合わないようにする。
-  if (
-    historyGpuSupported &&
-    (() => {
-      try {
-        // Buddhabrot 専用 GPU トグルを優先し、なければ全体トグルを見る
-        const bel = document.getElementById('buddha-gpu')
-        if (bel) return !!bel.checked
-        const el = document.getElementById('gpu')
-        return el ? !!el.checked : false
-      } catch (_e) {
-        return false
-      }
-    })()
-  ) {
-    try {
-      const mod = await import('./buddhabrot.mjs')
-      if (mod && typeof mod.createBuddhaRunner === 'function') {
-        const maybeGpu = await mod.createBuddhaRunner({
-          useGpu: true,
-          workerCount: Math.max(1, DEFAULT_WORKER_COUNT),
-          width: targetWidth || targetCanvas.width,
-          height: targetHeight || targetCanvas.height,
-          maxIter: targetRenderer.max_iter,
-          samples: samples,
-          onProgress: buddhaRunner?.onProgress,
-          renderDelay,
-          renderPointBatchSize,
-          onChunk: buddhaRunner?.onChunk,
-          onComplete: buddhaRunner?.onComplete,
-          brightness: buddhaRunner?.brightness,
-          gamma: buddhaRunner?.gamma,
-        })
-        if (abortIfBuddhaRenderCanceled()) {
-          maybeGpu?.terminate?.()
-          return
-        }
-        if (maybeGpu) {
-          buddhaRunner.terminate?.()
-          buddhaRunner = maybeGpu
-        }
-      }
-    } catch (e) {
-      console.warn('Could not initialize GPU runner before start:', e?.message ? e.message : e)
-    }
-  }
-
-  if (abortIfBuddhaRenderCanceled()) return
   if (continuous) buddhaRunner = wrapContinuousBuddhaRunner(buddhaRunner)
   const runnerToStart = buddhaRunner
   if (!runnerToStart || typeof runnerToStart.start !== 'function') {
@@ -11015,6 +10972,22 @@ async function init() {
   if (restoredParams?.buddhaView) {
     // Julia Buddhabrot replaces only the Julia view. Let the queued source render finish.
     await startBuddhaRender({ captureFractalImage: false, preserveSourceRender: juliaState.active })
+  } else {
+    const prepareBuddhabrot = () => {
+      if (buddhaRenderPending || buddhaRunner) return
+      if (DOM.buddha.gpu?.checked && supportsGpuIterationFunction(getBuddhabrotTargetSnapshot().iterationFunction)) {
+        import('./buddhabrotWebGPU.mjs').then(({ prepareBuddhabrotGpu }) => {
+          if (!buddhaRenderPending && !buddhaRunner && DOM.buddha.gpu?.checked) prepareBuddhabrotGpu()
+        }).catch(() => {
+          // The render request still handles module load failures and CPU fallback.
+        })
+      } else {
+        void prepareBuddhabrotWorkers(DEFAULT_WORKER_COUNT)
+      }
+    }
+    // Prepare the selected renderer after the initial fractal render is queued.
+    if (window.requestIdleCallback) window.requestIdleCallback(prepareBuddhabrot, { timeout: 200 })
+    else window.setTimeout(prepareBuddhabrot, 100)
   }
 }
 

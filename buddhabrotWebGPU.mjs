@@ -12,6 +12,36 @@ import { createGpuDensityReadback } from './buddhabrotGpuDensity.mjs'
 import { CUSTOM_FUNCTION_WGSL_HELPERS } from './wgslCompiler.mjs'
 import { getBuddhabrotProjection, getBuddhabrotProjectionWGSL } from './buddhabrotProjection.mjs'
 
+let preparedDevice
+
+export function prepareBuddhabrotGpu() {
+  if (preparedDevice) return
+  const preparation = requestBuddhabrotDevice()
+  preparedDevice = preparation
+  void preparation.then(async (device) => {
+    if (device) await device.lost
+    if (preparedDevice === preparation) preparedDevice = undefined
+  })
+}
+
+async function requestBuddhabrotDevice() {
+  if (!navigator.gpu) {
+    console.warn('buddhabrotWebGPU: navigator.gpu not available')
+    return null
+  }
+  try {
+    const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' })
+    if (!adapter) {
+      console.warn('buddhabrotWebGPU: no GPU adapter available')
+      return null
+    }
+    return await adapter.requestDevice()
+  } catch (e) {
+    console.warn('buddhabrotWebGPU: WebGPU init failed:', e?.message ? e.message : e)
+    return null
+  }
+}
+
 export class BuddhabrotWebGPU {
   constructor(options = {}) {
     this.devicePromise = options.devicePromise || this.initGpu()
@@ -976,25 +1006,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     return
   }
 
-  async initGpu() {
-    if (!navigator.gpu) {
-      console.warn('buddhabrotWebGPU: navigator.gpu not available')
-      return null
-    }
-    try {
-      const adapter = await navigator.gpu.requestAdapter({
-        powerPreference: 'high-performance',
-      })
-      if (!adapter) {
-        console.warn('buddhabrotWebGPU: no GPU adapter available')
-        return null
-      }
-      const device = await adapter.requestDevice()
-      return device
-    } catch (e) {
-      console.warn('buddhabrotWebGPU: WebGPU init failed:', e?.message ? e.message : e)
-      return null
-    }
+  initGpu() {
+    // Hand the prepared device to one runner. Subsequent jobs keep their own
+    // device and queue, as a stopped job can still have submitted commands.
+    const device = preparedDevice
+    preparedDevice = undefined
+    return device || requestBuddhabrotDevice()
   }
 
   // start は BuddhabrotRunner.start とほぼ同じ引数を受け取る

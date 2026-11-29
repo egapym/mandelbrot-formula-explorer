@@ -196,7 +196,6 @@ self.onmessage = (e) => {
     running = false
     // 古いメッセージを無視できるよう job ID を無効化する
     currentJobId = -1
-    if (data.releaseToPool === true) postMessage({ type: 'released' })
   } else if (data.cmd === 'setSpeed') {
     // 実行中に待ち時間を更新する
     renderDelay = data.renderDelay ?? 0
