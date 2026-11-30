@@ -3777,7 +3777,7 @@ function realtimeBuddhaGesture(pointers) {
 
 function initRealtimeBuddhaDrag(canvas, kind) {
   canvas.addEventListener('pointerdown', (event) => {
-    if (!canNavigateBuddhabrot(kind) || event.button !== 0) return
+    if (!canNavigateBuddhabrot(kind) || event.button !== 0 || isCanvasContextClick(event)) return
     const drag = beginRealtimeBuddhaNavigation(canvas, kind)
     if (!drag || drag.pointers.size >= 2) return
     event.preventDefault()
@@ -6788,6 +6788,7 @@ function _endJuliaDrag() {
 }
 
 function onJuliaMouseDown(evt) {
+  if (evt.button !== 0 || isCanvasContextClick(evt)) return
   if (!juliaState.active || !juliaState.renderer) return
   if (isJuliaCanvasInteractionBlockedByBuddhabrot()) {
     if (evt?.cancelable) evt.preventDefault()
@@ -7746,6 +7747,7 @@ function _togglePinnedJuliaOrbitAtClient(clientX, clientY) {
 }
 
 function onMouseDown(evt) {
+  if (evt.type === 'mousedown' && (evt.button !== 0 || isCanvasContextClick(evt))) return
   // Buddhabrot の操作は専用の pointer イベントで処理する。
   if (isMainCanvasInteractionBlockedByBuddhabrot()) return
   _orbitPinDragged = false
@@ -8964,6 +8966,8 @@ let lastTouchCenter = null
 
 function initListeners() {
   initFullscreenModalBackdrops()
+  initNativeCanvasSave(canvasElement)
+  if (juliaCanvasElement) initNativeCanvasSave(juliaCanvasElement)
   addEventListener('fullscreenchange', (_event) => {
     applyFullscreenState()
   })
@@ -10720,76 +10724,157 @@ function exitJuliaFullscreen() {
   if (previewWrap) previewWrap.setAttribute('hidden', '')
 }
 
-// 現在のキャンバスを PNG として保存し、ダウンロードを開始する
+function drawDetailsForExport(ctx, popup, rect) {
+  const bounds = popup.getBoundingClientRect()
+  const style = getComputedStyle(popup)
+  const x = bounds.left - rect.left
+  const y = bounds.top - rect.top
+  ctx.beginPath()
+  ctx.roundRect(x, y, bounds.width, bounds.height, parseFloat(style.borderTopLeftRadius))
+  ctx.fillStyle = style.backgroundColor
+  ctx.fill()
+
+  ctx.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`
+  ctx.fillStyle = style.color
+  ctx.textBaseline = 'middle'
+  const textX = x + parseFloat(style.paddingLeft)
+  const lineHeight = parseFloat(style.lineHeight)
+  let textY = y + parseFloat(style.paddingTop) + lineHeight / 2
+
+  // 狭いキャンバスでも、実際のポップアップと同じ位置で折り返す。
+  const text = popup.firstChild
+  if (!text) return
+  const range = document.createRange()
+  let line = ''
+  let lineTop
+  for (let i = 0; i < text.length; i++) {
+    range.setStart(text, i)
+    range.setEnd(text, i + 1)
+    const character = text.data[i]
+    const top = range.getBoundingClientRect().top
+    if (character === '\n' || (line && top !== lineTop)) {
+      ctx.fillText(line, textX, textY)
+      textY += lineHeight
+      line = ''
+    }
+    if (character !== '\n') line += character
+    lineTop = top
+  }
+  ctx.fillText(line, textX, textY)
+}
+
+function captureCanvasForExport(canvas) {
+  const rect = canvas.getBoundingClientRect()
+  if (!rect.width || !rect.height || !canvas.width || !canvas.height) return canvas
+
+  const isJulia = canvas === juliaCanvasElement
+  const output = document.createElement('canvas')
+  output.width = canvas.width
+  output.height = canvas.height
+  const ctx = output.getContext('2d')
+  ctx.drawImage(canvas, 0, 0)
+
+  // 表示時の位置と重なり順を使い、元の描画バッファの解像度で保存する。
+  const scaleX = canvas.width / rect.width
+  const scaleY = canvas.height / rect.height
+  ctx.scale(scaleX, scaleY)
+  const prefix = isJulia ? 'julia-' : ''
+  const orbit = document.getElementById(`${prefix}orbit-canvas`)
+  for (const overlay of [_getCoordinateGridCanvas(isJulia), orbit, _getDetailCrosshairCanvas(isJulia)]) {
+    if (!overlay?.width || !overlay.height) continue
+    const bounds = overlay.getBoundingClientRect()
+    if (!bounds.width || !bounds.height || getComputedStyle(overlay).visibility !== 'visible') continue
+    ctx.drawImage(overlay, bounds.left - rect.left, bounds.top - rect.top, bounds.width, bounds.height)
+  }
+
+  const dot = isJulia ? juliaDetailCenterDot : detailCenterDot
+  if (dot && !dot.hidden && dot.getClientRects().length) {
+    const bounds = dot.getBoundingClientRect()
+    const style = getComputedStyle(dot, '::before')
+    ctx.save()
+    ctx.shadowBlur = 3 * scaleX
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.9)'
+    ctx.fillStyle = style.backgroundColor
+    ctx.beginPath()
+    ctx.arc(
+      bounds.left - rect.left + bounds.width / 2,
+      bounds.top - rect.top + bounds.height / 2,
+      parseFloat(style.width) / 2,
+      0,
+      2 * Math.PI,
+    )
+    ctx.fill()
+    ctx.restore()
+  }
+
+  const popup = isJulia ? juliaDetailPopup : detailPopup
+  if (popup && !popup.hidden && popup.getClientRects().length) drawDetailsForExport(ctx, popup, rect)
+  return output
+}
+
+function downloadCanvasAsPNG(canvas, filename) {
+  function download(url) {
+    const link = document.createElement('a')
+    link.href = url
+    link.download = filename
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+  }
+
+  try {
+    if (canvas.toBlob) {
+      canvas.toBlob((blob) => {
+        if (!blob) return
+        const url = URL.createObjectURL(blob)
+        download(url)
+        setTimeout(() => URL.revokeObjectURL(url), 1000)
+      }, 'image/png')
+    } else {
+      download(canvas.toDataURL('image/png'))
+    }
+  } catch (e) {
+    console.warn('Error saving canvas as PNG:', e)
+  }
+}
+
 function saveCanvasAsPNG() {
-  const ts = Date.now()
+  const timestamp = Date.now()
+  downloadCanvasAsPNG(captureCanvasForExport(canvasElement), `fractal_${timestamp}.png`)
+  if (juliaState.active && juliaCanvasElement) {
+    const image = captureCanvasForExport(juliaCanvasElement)
+    setTimeout(() => downloadCanvasAsPNG(image, `julia_${timestamp}.png`), 200)
+  }
+}
 
-  /**
-   * フラクタルのキャンバスと必要に応じたオーバーレイを合成し、PNG として保存する。
-   */
-  function downloadCanvasWithOverlay(cnv, overlayCanvas, filename) {
-    if (!cnv) return
-    try {
-      // 表示中のオーバーレイがあれば、先に offscreen へ合成する
-      let srcCanvas = cnv
-      if (overlayCanvas) {
-        const off = document.createElement('canvas')
-        off.width = cnv.width
-        off.height = cnv.height
-        const offCtx = off.getContext('2d')
-        offCtx.drawImage(cnv, 0, 0)
-        // orbit-canvas の CSS サイズ差分を吸収するため、実キャンバスに合わせて描く
-        offCtx.drawImage(overlayCanvas, 0, 0, cnv.width, cnv.height)
-        srcCanvas = off
-      }
-      if (srcCanvas.toBlob) {
-        srcCanvas.toBlob((blob) => {
-          if (!blob) return
-          const a = document.createElement('a')
-          const url = URL.createObjectURL(blob)
-          a.href = url
-          a.download = filename
-          document.body.appendChild(a)
-          a.click()
-          a.remove()
-          setTimeout(() => URL.revokeObjectURL(url), 1000)
-        }, 'image/png')
-        return
-      }
-      // 使えない場合は toDataURL に切り替える
-      const dataUrl = srcCanvas.toDataURL('image/png')
-      const a = document.createElement('a')
-      a.href = dataUrl
-      a.download = filename
-      document.body.appendChild(a)
-      a.click()
-      a.remove()
-    } catch (e) {
-      console.warn('Error saving canvas as PNG:', e)
-    }
+function isCanvasContextClick(event) {
+  return event.button === 2 || (event.button === 0 && event.ctrlKey && navigator.platform.startsWith('Mac'))
+}
+
+function initNativeCanvasSave(canvas) {
+  let image
+
+  function releaseImage() {
+    // 標準メニューのヒットテストが終わってから、キャンバスへの入力を戻す。
+    const target = image
+    requestAnimationFrame(() => target?.classList.remove('active'))
   }
 
-  const mbCanvas = document.getElementById('mandelbrot-canvas')
-  if (mbCanvas) {
-    // 軌道表示が見えているときだけオーバーレイを含める
-    const orbitCanvas = orbitDrawEnabled ? document.getElementById('orbit-canvas') : null
-    const orbitHasContent = orbitCanvas && (pinnedOrbit || false)
-    downloadCanvasWithOverlay(mbCanvas, orbitHasContent ? orbitCanvas : null, `fractal_${ts}.png`)
-  }
-
-  // Julia モード中は Julia キャンバスも保存する
-  if (juliaState?.active) {
-    const juliaCanvas = document.getElementById('julia-canvas')
-    if (juliaCanvas) {
-      const jOrbitCanvas = orbitDrawEnabled ? document.getElementById('julia-orbit-canvas') : null
-      const jOrbitHasContent = jOrbitCanvas && (juliaPinnedOrbit || false)
-      // ブラウザ側でダウンロードが重ならないよう少し待つ
-      setTimeout(
-        () => downloadCanvasWithOverlay(juliaCanvas, jOrbitHasContent ? jOrbitCanvas : null, `julia_${ts}.png`),
-        200,
-      )
-    }
-  }
+  canvas.parentElement.addEventListener('contextmenu', releaseImage)
+  canvas.addEventListener('mousedown', (event) => {
+    if (!isCanvasContextClick(event)) return
+    // contextmenu の対象になる前に、ホバー軌道を含めた PNG を用意する。
+    const snapshot = captureCanvasForExport(canvas)
+    image?.remove()
+    image = new Image()
+    image.className = 'canvas-save-image active'
+    image.alt = ''
+    image.draggable = false
+    image.src = snapshot.toDataURL('image/png')
+    canvas.after(image)
+    // メニューが開かずに右ボタンを離した場合も、画像のヒットテストを解除する。
+    window.addEventListener('mouseup', releaseImage, { capture: true, once: true })
+  })
 }
 
 // 読み込み時に URL のパーマリンクを確認する
