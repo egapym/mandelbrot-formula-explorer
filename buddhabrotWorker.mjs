@@ -7,6 +7,7 @@
 import { DEFAULT_RENDER_POINT_BATCH_SIZE, normalizeRenderPointBatchSize } from './buddhabrotRenderConfig.mjs'
 import { compileIterationFunction } from './customFunctionParser.mjs'
 import { getBuddhabrotProjection } from './buddhabrotProjection.mjs'
+import { mixBuddhabrotSampleWord } from './buddhabrotSampling.mjs'
 
 // ============================================================================
 // 定数
@@ -326,21 +327,10 @@ async function runSampling(opts) {
       ? new Float32Array((maxIter + (isJulia ? 1 : 0)) * 2)
       : new Float64Array((maxIter + (isJulia ? 1 : 0)) * 2)
 
-  // 軽量な xorshift32 乱数生成器を worker 実行ごとに 1 回だけ初期化する。
-  // ホットループ内で Math.random() を何度も呼ばないための工夫。
-  let _prng_state = opts.sampleSeed === undefined
+  const seed = opts.sampleSeed === undefined
     ? ((Math.random() * 0xffffffff) | 0) >>> 0 : (opts.sampleSeed >>> 0) || 1
-  function rand32() {
-    _prng_state ^= _prng_state << 13
-    _prng_state = _prng_state >>> 0
-    _prng_state ^= _prng_state >>> 17
-    _prng_state ^= _prng_state << 5
-    _prng_state = _prng_state >>> 0
-    return _prng_state >>> 0
-  }
-  function randf() {
-    return (rand32() >>> 0) / 4294967295
-  }
+  let streamKey = mixBuddhabrotSampleWord(seed)
+  let nextStreamStart = 0x100000000
 
   /**
    * 疎な更新ピクセルだけを送る補助関数
@@ -473,15 +463,24 @@ async function runSampling(opts) {
   const band2 = Math.max(band1 + 1, Math.floor(maxIter * 0.1))
 
   function* drawTrajectory(stepped = false) {
+    const sampleIndex = nextSample - 1
+    // 上位語の混合は下位語が一周したときだけ更新する。
+    if (sampleIndex >= nextStreamStart) {
+      const high = Math.floor(sampleIndex / 0x100000000)
+      streamKey = mixBuddhabrotSampleWord(high ^ seed)
+      nextStreamStart = (high + 1) * 0x100000000
+    }
+    const x = mixBuddhabrotSampleWord(sampleIndex ^ streamKey)
+    const randomX = x / 0x100000000
+    const randomY = mixBuddhabrotSampleWord(streamKey ^ x ^ 0x9e3779b9) / 0x100000000
     // sqrt(u) gives uniform area density throughout the disk, without rejection.
-    const radius = samplingRadius ? samplingRadius * Math.sqrt(randf()) : 0
-    const angle = samplingRadius ? 2 * Math.PI * randf() : 0
-    const sampleRe = samplingRadius ? samplingCenter.x + radius * Math.cos(angle) : sampleLeft + randf() * sampleWidth
-    const sampleIm = samplingRadius ? samplingCenter.y + radius * Math.sin(angle) : sampleTop + randf() * sampleHeight
+    const radius = samplingRadius ? samplingRadius * Math.sqrt(randomX) : 0
+    const angle = samplingRadius ? 2 * Math.PI * randomY : 0
+    const sampleRe = samplingRadius ? samplingCenter.x + radius * Math.cos(angle) : sampleLeft + randomX * sampleWidth
+    const sampleIm = samplingRadius ? samplingCenter.y + radius * Math.sin(angle) : sampleTop + randomY * sampleHeight
     const cr = isJulia ? fixedJuliaRe : sampleRe
     const ci = isJulia ? fixedJuliaIm : sampleIm
 
-    const sampleIndex = nextSample - 1
     if (orbitCache?.flags[sampleIndex] === 1) return
     const cachedPoints = orbitCache?.points.get(sampleIndex)
     let trajLen = cachedPoints ? cachedPoints.length / 2 : 0

@@ -33,13 +33,16 @@ export function getInitialBuddhabrotSamplingRange({
   }
 }
 
-// Replaying seeds avoids storing millions of coordinate pairs. Distinct worker
-// and GPU batch seeds preserve the full finite sampling sequence.
-export function getBuddhabrotSampleSeed(seed, stream) {
-  let value = ((seed >>> 0) + Math.imul(stream + 1, 0x9e3779b9)) >>> 0
+// 32ビット語を可逆に混ぜる。WebGPU のサンプル生成にも同じ定数を使う。
+export function mixBuddhabrotSampleWord(value) {
   value = Math.imul(value ^ (value >>> 16), 0x21f0aaad)
   value = Math.imul(value ^ (value >>> 15), 0x735a2d97)
-  return ((value ^ (value >>> 15)) >>> 0) || 1
+  return (value ^ (value >>> 15)) >>> 0
+}
+
+// 軌道を保存せず、描画ごとに同じワーカーのシードを再現する。
+export function getBuddhabrotSampleSeed(seed, stream) {
+  return mixBuddhabrotSampleWord((seed >>> 0) + Math.imul(stream + 1, 0x9e3779b9)) || 1
 }
 
 export class FixedBuddhabrotSamples {

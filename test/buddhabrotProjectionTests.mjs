@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import vm from 'node:vm'
 import { getBuddhabrotProjection } from '../buddhabrotProjection.mjs'
+import { mixBuddhabrotSampleWord } from '../buddhabrotSampling.mjs'
 import { DEFAULT_RENDER_POINT_BATCH_SIZE, normalizeRenderPointBatchSize } from '../buddhabrotRenderConfig.mjs'
 import { compileIterationFunction } from '../customFunctionParser.mjs'
 
@@ -130,6 +131,7 @@ test('actual CPU worker projects hits while retaining original orbit and escape 
     const raw = []
     const pixels = new Set()
     const context = vm.createContext({
+      mixBuddhabrotSampleWord,
       self: {},
       console,
       setTimeout,

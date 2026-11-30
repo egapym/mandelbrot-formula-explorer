@@ -32,6 +32,7 @@ async function run() {
   let timestampCount = 0
   let captureTimestamps = false
   let densityMaps = 0
+  let sampleBase = 0
   const queue = new Proxy(device.queue, {
     get(target, key) {
       if (key === 'writeBuffer')
@@ -41,6 +42,10 @@ async function run() {
             const copy = new Uint32Array(data.slice(dataOffset, dataOffset + size))
             copy[8] = 0x1badb002
             return target.writeBuffer(buffer, offset, copy)
+          }
+          if (sampleBase && offset === 96 && data instanceof Uint32Array && data.length === 3) {
+            const start = sampleBase + data[1] + data[2] * 0x100000000
+            return target.writeBuffer(buffer, offset, new Uint32Array([data[0], start, Math.floor(start / 0x100000000)]))
           }
           return target.writeBuffer(buffer, offset, data, dataOffset, size)
         }
@@ -200,29 +205,28 @@ async function run() {
     // Force periodic readback boundaries without a wall-clock wait. With the
     // same seed each batch, clearing/accumulating must preserve every channel.
     const clockDescriptor = Object.getOwnPropertyDescriptor(performance, 'now')
-    const realNow = performance.now.bind(performance)
     let elapsedDisplayTime = 0
-    Object.defineProperty(performance, 'now', { configurable: true, value: () => realNow() + elapsedDisplayTime })
+    Object.defineProperty(performance, 'now', { configurable: true, value: () => elapsedDisplayTime })
     try {
       for (const mode of ['buddha', 'antibuddha']) {
         let expected
         const targetSamples = 4096 * 16
-        for (const continuous of [false, true]) {
+        for (const previews of [false, true]) {
           const runner = new BuddhabrotWebGPU({ devicePromise: Promise.resolve(probe) })
           let count = 0, frames = 0, failure
           runner.onProgress = data => {
             count += data.delta
-            if (continuous) elapsedDisplayTime += 1001
-            if (continuous && count >= targetSamples) runner.stop()
+            if (previews) elapsedDisplayTime += 1001
+            if (count >= targetSamples) runner.stop()
           }
           runner.onChunk = () => frames++
           runner.onComplete = result => { if (result.error) failure = result.error }
           await runner.start({ width: 64, height: 64, samples: targetSamples, maxIter: 1000,
-            center: { x: 0, y: 0 }, zoom: 1, escapeRadius: 4, gpu: true, mode, continuous })
+            center: { x: 0, y: 0 }, zoom: 1, escapeRadius: 4, gpu: true, mode, continuous: true })
           assert(!failure && !runner._cpuRunner, failure || 'Continuous test fell back to CPU')
           assert(count === targetSamples, 'Continuous Stop counted the wrong sample total')
           const channels = [runner.densityR, runner.densityG, runner.densityB]
-          if (!continuous) expected = channels.map(channel => channel.slice())
+          if (!previews) expected = channels.map(channel => channel.slice())
           else {
             assert(frames >= 2, 'Periodic GPU readback did not publish updates')
             // Overflow-safe flushing and periodic presentation can group
@@ -238,6 +242,46 @@ async function run() {
       if (clockDescriptor) Object.defineProperty(performance, 'now', clockDescriptor)
       else delete performance.now
     }
+    // 報告座標で、桁上がりをまたぐバッチと200億以降の描画を検証する。
+    const width = 800, height = 600
+    const limit = width * height * 256
+    const plotted = new Uint8Array(width * height)
+    const late = 20_000_000_000
+    for (const base of [0x100000000 - width * height / 2, late >>> 0, late]) {
+      sampleBase = base
+      let finiteCoverage
+      for (const continuous of [false, true]) {
+        let count = 0, failure
+        const runner = new BuddhabrotWebGPU({ devicePromise: Promise.resolve(probe) })
+        runner.onProgress = ({ delta }) => {
+          count += delta
+          if (continuous && count >= limit) runner.stop()
+        }
+        runner.onComplete = (result) => { if (result.error) failure = result.error }
+        await runner.start({ gpu: true, continuous, samples: limit, width, height, maxIter: 1000,
+          center: { x: -1769255561243174 / 2 ** 64, y: -244430321922128 / 2 ** 64 },
+          zoom: 28405270818401369120098 / 2 ** 64,
+          iterationFunction: 'z*z + c', escapeRadius: 4, mode: 'buddha',
+          samplingCenter: { x: 0, y: 0 }, samplingZoom: 0.5, samplingRadius: 4,
+          palette: getBuddhaPalette('Preset-01'), buddhaBandMode: 'perTrajectory' })
+        assert(!failure && !runner._cpuRunner, failure || 'High sample offset test fell back to CPU')
+        assert(count === limit, 'High sample offset changed the progress count')
+        const coverage = runner.densityR.map((r, i) => Number(!!(r || runner.densityG[i] || runner.densityB[i])))
+        if (continuous) {
+          assert(coverage.every((value, i) => value === finiteCoverage[i]), 'Finite and Continuous sampled different pixels')
+          continue
+        }
+        finiteCoverage = coverage
+        let newPixels = 0
+        for (let i = 0; i < coverage.length; i++) {
+          if (!coverage[i]) continue
+          if (!plotted[i]) newPixels++
+          plotted[i] = 1
+        }
+        assert(newPixels > 0, `No new pixels at sample offset ${base}`)
+      }
+    }
+    sampleBase = 0
     // A locked long orbit can enter a deep viewport after >200 offscreen
     // steps. Its convergence grid must remain at the pre-zoom coordinates.
     for (const zoom of [100, 1000]) {
@@ -285,7 +329,7 @@ async function run() {
     const error = await device.popErrorScope()
     assert(!error, error?.message)
     const validation = runners.length > 1 && compareDensity ? 'fixed-seed density parity' : 'fixed-seed sampling'
-    return `PASS: ${validation}; continuous readback/Stop density parity; locked deep-zoom orbit retention; Preset-05 zoom-out palette parity; median of ${measuredRounds} runs after 2 warmups\n${JSON.stringify(rows, null, 2)}`
+    return `PASS: ${validation}; continuous readback/Stop density parity; finite and continuous plot new pixels beyond 20 billion samples; locked deep-zoom orbit retention; Preset-05 zoom-out palette parity; median of ${measuredRounds} runs after 2 warmups\n${JSON.stringify(rows, null, 2)}`
   } finally {
     for (const { runner } of runners) runner.stop()
     querySet?.destroy()

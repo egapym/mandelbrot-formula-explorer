@@ -6,13 +6,21 @@
 
 import { BUDDHA_DEFAULT_BRIGHTNESS, BUDDHA_DEFAULT_GAMMA, BUDDHA_REFERENCE_BRIGHTNESS, getDensityExposure } from './buddhabrotExposure.mjs'
 
-import { getBuddhabrotSampleSeed } from './buddhabrotSampling.mjs'
 import { createGpuSamplingPipelines } from './buddhabrotGpuSampling.mjs'
 import { createGpuDensityReadback } from './buddhabrotGpuDensity.mjs'
 import { CUSTOM_FUNCTION_WGSL_HELPERS } from './wgslCompiler.mjs'
 import { getBuddhabrotProjection, getBuddhabrotProjectionWGSL } from './buddhabrotProjection.mjs'
 
 let preparedDevice
+
+function randomSampleSeed() {
+  try {
+    if (globalThis.crypto?.getRandomValues) return crypto.getRandomValues(new Uint32Array(1))[0]
+  } catch {
+    // 乱数 API が利用できない環境でも描画できるようにする。
+  }
+  return Math.floor(Math.random() * 0xffffffff)
+}
 
 export function prepareBuddhabrotGpu() {
   if (preparedDevice) return
@@ -298,12 +306,12 @@ export class BuddhabrotWebGPU {
     ].join('\n')
 
     const maxGroups = device.limits?.maxComputeWorkgroupsPerDimension || 65535
+    const continuous = !!params.continuous
     const cacheOrbitDensity = params.mode === 'antibuddha' || params.mode === 'anti'
     const compactSamples = this.maxIter > 32 && (params.samples || this.samples) >= 32768 &&
       len <= maxGroups * 64 && len * 8 <= (device.limits?.maxStorageBufferBindingSize || 134217728)
     const samplingRadius = Number.isFinite(params.samplingRadius) && params.samplingRadius > 0 ? params.samplingRadius : 0
-    const sampleCoordinates = `  var state: u32 = ((id * 747796405u) ^ u.seed) + 2891336453u;
-  let spt = u.samplesPerThread;
+    const sampleCoordinates = `  let spt = u.samplesPerThread;
   // Uniform-only values are constant throughout sampling.
   let iterationLimit = u.maxIter;
   let escapeRadiusSquared = u.escapeRadius * u.escapeRadius;
@@ -313,10 +321,11 @@ export class BuddhabrotWebGPU {
   let halfW = f32(u.width) / 2.0;
   let halfH = u.samplingHeight / 2.0;
     for (var si: u32 = 0u; si < spt; si = si + 1u) {
-${samplingRadius ? `    let radius = ${samplingRadius.toExponential(16)} * sqrt(rand(&state));
-    let angle = 6.283185307179586 * rand(&state);
-    let sample = vec2<f32>(u.samplingCenterX, u.samplingCenterY) + radius * vec2<f32>(cos(angle), sin(angle));` : `	    let rpx = rand(&state) * f32(u.width);
-	    let rpy = rand(&state) * u.samplingHeight;
+    let random = samplePair(id * spt + si);
+${samplingRadius ? `    let radius = ${samplingRadius.toExponential(16)} * sqrt(random.x);
+    let angle = 6.283185307179586 * random.y;
+    let sample = vec2<f32>(u.samplingCenterX, u.samplingCenterY) + radius * vec2<f32>(cos(angle), sin(angle));` : `	    let rpx = random.x * f32(u.width);
+	    let rpy = random.y * u.samplingHeight;
 	  let rx = (rpx - halfW) * invDenom_local + u.samplingCenterX;
 	  let ry = (rpy - halfH) * invDenom_local + u.samplingCenterY;
 	    let sample = vec2<f32>(rx, ry);`}
@@ -370,6 +379,7 @@ struct Uniforms {
   juliaCi: f32,
   samplingCenterX: f32, samplingCenterY: f32, samplingZoom: f32, samplingHeight: f32,
   invocationEnd: u32,
+  sampleOffsetLow: u32, sampleOffsetHigh: u32,
 };
 @group(0) @binding(0) var<uniform> u: Uniforms;
 @group(0) @binding(1) var<storage, read_write> rAcc: array<atomic<u32>>;
@@ -417,16 +427,20 @@ fn gradientContribution(bi: u32, frac: f32) -> vec4<u32> {
 
 ${CUSTOM_FUNCTION_WGSL_HELPERS}
 
-// 注入したカスタムカーネルだけで完結するよう、
-// rand() と coordToIndex() をローカル定義する。
-// 既定カーネルと同じ定義を使い、単独コンパイル時の未解決参照を防ぐ。
-fn rand(state: ptr<function, u32>) -> f32 {
-  var s = (*state);
-  s ^= s << 13u;
-  s ^= s >> 17u;
-  s ^= s << 5u;
-  (*state) = s;
-  return f32(s) / 4294967295.0;
+fn mixSampleWord(input: u32) -> u32 {
+  var value = (input ^ (input >> 16u)) * 0x21f0aaadu;
+  value = (value ^ (value >> 15u)) * 0x735a2d97u;
+  return value ^ (value >> 15u);
+}
+
+fn samplePair(offset: u32) -> vec2<f32> {
+  // CPU と同じ可逆な混合を使い、バッチ途中の下位語の桁上がりも反映する。
+  let low = u.sampleOffsetLow + offset;
+  let high = u.sampleOffsetHigh + select(0u, 1u, low < u.sampleOffsetLow);
+  let streamKey = mixSampleWord(high ^ u.seed);
+  let x = mixSampleWord(low ^ streamKey);
+  let y = mixSampleWord(streamKey ^ x ^ 0x9e3779b9u);
+  return vec2<f32>(f32(x), f32(y)) * (1.0 / 4294967296.0);
 }
 
 fn coordToIndex(x: f32, y: f32) -> vec2<f32> {
@@ -610,7 +624,6 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
 
     // uniform へ width, height, maxIter, samplesPerThread などを書き込む
-    const continuous = !!params.continuous
     const totalSamples = continuous ? Infinity : Math.max(0, Math.floor(params.samples || this.samples))
 
     // invocation 数を決める。通常はピクセル数ベースだが、
@@ -624,7 +637,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     const contribInt = Math.max(1, Math.round(cpuContrib * QUANT_SCALE))
 
     // 再利用可能な u32 の uniform view を作る。
-    // samplesPerThread、seed、invocationOffset はバッチごとに更新する。
+    // samplesPerThread と invocationOffset はバッチごとに更新する。
     const modeVal = params.mode === 'antibuddha' || params.mode === 'anti' ? 1 : 0
     const u32view = new Uint32Array(11)
     u32view[0] = width
@@ -635,7 +648,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     u32view[5] = bandCount
     u32view[6] = invocations
     // u32view[7] = invocationOffset（チャンクごとに設定）
-    // u32view[8] = seed（バッチごとに設定）
+    u32view[8] = params.sampleSeed ?? randomSampleSeed()
     u32view[9] = modeVal
     let bandModeVal = 0
     if (params.buddhaBandMode === 'perTrajectory') bandModeVal = 1
@@ -861,7 +874,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
     const displayInterval = params.interactive ? 16 : 1000
     let lastDisplay = performance.now()
-    let sampleBatchIndex = 0
+    let sampleOffset = 0
+    const invocationEndAndOffset = new Uint32Array(3)
     let samplesRemaining = totalSamples
     // At 800x600/1000 iterations this allows eight batches. Larger or deeper
     // jobs queue fewer batches so Stop does not inherit an unbounded backlog.
@@ -894,22 +908,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         const invocationsThisBatch = Math.min(invocations, samplesThisBatch)
         const samplesPerThreadThis = Math.max(1, Math.ceil(samplesThisBatch / invocationsThisBatch))
 
-        // このバッチ用の samplesPerThread と seed を設定する
+        // このバッチ用の samplesPerThread とサンプル番号を設定する
         u32view[3] = samplesPerThreadThis
         u32view[6] = invocationsThisBatch
-        // 新しい seed
-        let batchSeed = 0
-        try {
-          if (params.sampleSeed !== undefined) batchSeed = 0
-          else if (typeof crypto !== 'undefined' && crypto.getRandomValues)
-            batchSeed = crypto.getRandomValues(new Uint32Array(1))[0]
-          else batchSeed = Math.floor(Math.random() * 0xffffffff)
-        } catch (_e) {
-          batchSeed = Math.floor(Math.random() * 0xffffffff)
-        }
-        if (params.sampleSeed !== undefined) batchSeed = getBuddhabrotSampleSeed(params.sampleSeed, sampleBatchIndex)
-        sampleBatchIndex++
-        u32view[8] = batchSeed
+        invocationEndAndOffset[1] = sampleOffset
+        invocationEndAndOffset[2] = Math.floor(sampleOffset / 0x100000000)
         // 更新分だけ uniform に反映する
         device.queue.writeBuffer(uniformBuf, 0, u32view.buffer, 0, u32view.byteLength)
 
@@ -921,7 +924,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
           const encoder = device.createCommandEncoder()
           const offView = new Uint32Array([invocationOffset])
           device.queue.writeBuffer(uniformBuf, 4 * 7, offView.buffer, 0, 4)
-          device.queue.writeBuffer(uniformBuf, 96, new Uint32Array([invocationOffset + thisChunk]))
+          invocationEndAndOffset[0] = invocationOffset + thisChunk
+          device.queue.writeBuffer(uniformBuf, 96, invocationEndAndOffset)
           if (sampling.counts) encoder.clearBuffer(sampling.counts)
           for (const { pipeline, group } of sampling.passes) {
             const pass = encoder.beginComputePass()
@@ -937,6 +941,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         }
 
         pendingSamples += samplesThisBatch
+        sampleOffset += samplesThisBatch
         queuedBatches++
         // writeBuffer/submit are ordered on the queue. Bound queued work to keep
         // Stop responsive while avoiding a host round trip for every dispatch.

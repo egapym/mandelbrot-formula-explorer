@@ -20,15 +20,15 @@ async function cpuDensity(params) {
   if (browser) {
     worker = new Worker(new URL('../buddhabrotWorker.mjs', import.meta.url), { type: 'module' })
   } else {
-    const [{ readFileSync }, vm, parser, projection, config] = await Promise.all([
+    const [{ readFileSync }, vm, parser, projection, config, sampling] = await Promise.all([
       import('node:fs'), import('node:vm'), import('../customFunctionParser.mjs'),
-      import('../buddhabrotProjection.mjs'), import('../buddhabrotRenderConfig.mjs'),
+      import('../buddhabrotProjection.mjs'), import('../buddhabrotRenderConfig.mjs'), import('../buddhabrotSampling.mjs'),
     ])
     const source = readFileSync(new URL('../buddhabrotWorker.mjs', import.meta.url), 'utf8')
       .replace(/^import .*$/gm, '')
     worker = { terminate() {}, postMessage(data) { context.self.onmessage({ data }) } }
     const context = vm.createContext({ self: {}, console, setTimeout: callback => queueMicrotask(callback),
-      ...parser, ...projection, ...config,
+      ...parser, ...projection, ...config, ...sampling,
       postMessage: data => worker.onmessage({ data }),
     })
     vm.runInContext(source, context)

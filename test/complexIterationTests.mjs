@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import vm from 'node:vm'
 import { getBuddhabrotProjection } from '../buddhabrotProjection.mjs'
+import { mixBuddhabrotSampleWord } from '../buddhabrotSampling.mjs'
 import { DEFAULT_RENDER_POINT_BATCH_SIZE, normalizeRenderPointBatchSize } from '../buddhabrotRenderConfig.mjs'
 import { compileIterationFunction } from '../customFunctionParser.mjs'
 import * as fxp from '../fxp.mjs'
@@ -15,6 +16,7 @@ const workerSource = readFileSync(new URL('../buddhabrotWorker.mjs', import.meta
 async function sample(expr, options = {}, oracle) {
   const orbits = []
   const context = vm.createContext({
+    mixBuddhabrotSampleWord,
     self: {},
     console,
     postMessage() {},

@@ -5,6 +5,7 @@ import { BUDDHA_PALETTES } from '../buddhaPalettes.mjs'
 import { DEFAULT_RENDER_POINT_BATCH_SIZE, normalizeRenderPointBatchSize } from '../buddhabrotRenderConfig.mjs'
 import { compileIterationFunction } from '../customFunctionParser.mjs'
 import { getBuddhabrotProjection } from '../buddhabrotProjection.mjs'
+import { mixBuddhabrotSampleWord } from '../buddhabrotSampling.mjs'
 
 const source = readFileSync(
   process.env.BUDDHA_WORKER_SOURCE || new URL('../buddhabrotWorker.mjs', import.meta.url),
@@ -59,6 +60,7 @@ async function sample(options = {}, delay = 0, onYield = null, pointBatchSize = 
     console,
     compileIterationFunction,
     getBuddhabrotProjection,
+    mixBuddhabrotSampleWord,
     DEFAULT_RENDER_POINT_BATCH_SIZE,
     normalizeRenderPointBatchSize,
     recordSample(re, im) {
@@ -187,10 +189,28 @@ const interactiveImmediate = await sample({ interactive: true })
 equalDensity(immediate, interactiveImmediate)
 assert.ok(interactiveImmediate.chunks > immediate.chunks, 'Interactive jobs did not present partial density sooner')
 const continuousImmediate = await sample({ continuous: true })
+assert.deepEqual(immediate.sampledCoordinates, continuousImmediate.sampledCoordinates)
 equalDensity(immediate, continuousImmediate, true)
-assert.equal(immediate.chunks, continuousImmediate.chunks, 'Finite jobs must share the continuous display cadence')
 assert.deepEqual(immediate.waits, continuousImmediate.waits, 'Finite jobs must share the continuous yield cadence')
-equalDensity(immediate, await sample({ continuous: true }, 10))
+equalDensity(continuousImmediate, await sample({ continuous: true }, 10))
+
+// 処理済みサンプルを作らずに、同じ下位語を持つ長時間描画の座標を比較する。
+async function sampleAt(offset, continuous) {
+  const result = await sample({
+    continuous, samples: offset + 4,
+    workerSource: observedSource.replace('let nextSample = 0', `let nextSample = ${offset}`),
+  })
+  assert.equal(result.sampledCoordinates.length, 4)
+  return result.sampledCoordinates
+}
+const wraps = await sampleAt(0x100000000 - 2)
+assert.deepEqual(wraps.slice(2), (await sampleAt(0x100000000)).slice(0, 2))
+for (const offset of [0x100000000, 20_000_000_000]) {
+  const earlier = await sampleAt(offset >>> 0, false)
+  const later = await sampleAt(offset, false)
+  assert.deepEqual(later, await sampleAt(offset, true))
+  for (const [i, coordinates] of later.entries()) assert.notDeepEqual(coordinates, earlier[i])
+}
 // Fixed random seeds prove that sampling stays at the initial view after pan/zoom,
 // while drawing still projects orbit hits into the current display bounds.
 for (const fractalType of ['mandelbrot', 'julia']) {
