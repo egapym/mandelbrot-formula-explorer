@@ -5,3 +5,4 @@ local
 node_modules
 buddhabrotWorker.js
 .vscode
+AGENTS.md

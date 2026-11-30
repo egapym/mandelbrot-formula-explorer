@@ -149,8 +149,39 @@ function testRiemannZetaKnownValues() {
   assert.match(jsExprToWGSL_safe(getParsedExpression('zeta(z)')), /^complexZeta\(z\)$/)
 }
 
+function testFactorialKnownValues() {
+  const cases = [
+    ['0!', [1, 0]],
+    ['5!', [120, 0]],
+    ['(-0.5)!', [Math.sqrt(Math.PI), 0]],
+    ['(-1.5)!', [-2 * Math.sqrt(Math.PI), 0]],
+    ['(.5)!', [Math.sqrt(Math.PI) / 2, 0]],
+    ['i!', [0.498015668118356, -0.154949828301811]],
+    ['(1+i)!', [0.652965496420167, 0.343065839816545]],
+    ['(-1+i)!', [-0.154949828301811, -0.498015668118356]],
+    ['(-1)!', [1e20, 0]],
+    ['-3!', [-6, 0]],
+    ['12 / -3!', [-2, 0]],
+    ['2^3!', [64, 0]],
+    ['(3!)!', [720, 0]],
+    ['|z+c|!', [24, 0]],
+    ['(z+c)!', [24, 0]],
+    ['(1e-3)!', [0.9994237724845955, 0]],
+  ]
+  for (const [expression, expected] of cases) {
+    for (const suffix of ['', ' + 0 + 0 + 0 + 0 + 0 + 0 + 0 + 0 + 0 + 0 + 0']) {
+      const actual = compileIterationFunction(expression + suffix)(1, 0, 3, 0, 0)
+      for (const [index, value] of expected.entries()) {
+        assert.ok(Math.abs(actual[index] - value) <= 1e-12 * Math.max(1, Math.abs(value)), `${expression}: ${actual}`)
+      }
+    }
+    assert.match(jsExprToWGSL_safe(getParsedExpression(expression)), /complexFactorial\(/)
+  }
+  assert.throws(() => getParsedExpression('!z'), /preceding operand/)
+}
+
 function testRemovedFunctionsAreUnavailable() {
-  const removedExpressions = ['floor(z) + c', 'min(z, 1) + c', 'max(z, -1) + c', 'clamp(z, -1, 1)^2 + c']
+  const removedExpressions = ['floor(z) + c', 'min(z, 1) + c', 'max(z, -1) + c', 'clamp(z, -1, 1)^2 + c', 'factorial(z)']
   const originalError = console.error
   console.error = () => {}
 
@@ -241,6 +272,7 @@ function testNestedComplexAdditionAndSubtractionGrouping() {
 async function main() {
   checkComplexRotateCpu()
   testRiemannZetaKnownValues()
+  testFactorialKnownValues()
   testRemovedFunctionsAreUnavailable()
   testIterationIndexVariableAffectsModOrbit()
   testOrbitHistoryReferences()

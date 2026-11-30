@@ -71,6 +71,7 @@ async function run() {
       'c*i',
       'c+i',
       'z*z+c*i',
+      '0.5*(z+0.5)! + c',
       'z*z + rotate(c, i*|Im(z)|)',
       'z*z + rotate(c, i*|Re(z)|)',
       'z*z+c+i',

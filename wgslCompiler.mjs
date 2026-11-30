@@ -1,8 +1,10 @@
 /**
- * Bert Baron 氏の bertbaron/mandelbrot をベースにしています。
- * このファイルは Mandelbrot Formula Explorer プロジェクトの一部です。
- * GPL-3.0 ライセンスです。
+ * Based on bertbaron/mandelbrot by Bert Baron
+ * This file is part of the Mandelbrot Formula Explorer project.
+ * Licensed under GPL-3.0.
  */
+
+import { COMPLEX_FACTORIAL_WGSL } from './complexFactorial.mjs'
 
 // ============================================================================
 // 定数
@@ -12,6 +14,7 @@
 export const SAFE_FUNCS = ['exp', 'sin', 'cos', 'log', 'sqrt', 'abs', 'atan2']
 
 export const CUSTOM_FUNCTION_WGSL_HELPERS = `
+${COMPLEX_FACTORIAL_WGSL}
 fn zetaComplexMul(a: vec2<f32>, b: vec2<f32>) -> vec2<f32> {
   return vec2<f32>(a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x);
 }
@@ -919,10 +922,11 @@ function astToWGSL(node, tokensTable) {
           },
         )
       }
-      case 'complexZeta': {
+      case 'complexZeta':
+      case 'complexFactorial': {
         const a = argNodes[0]
         const full = a.kind === 'vec2' ? a.expr : `vec2<f32>(${a.expr}, 0.0)`
-        return { expr: `complexZeta(${full})`, kind: 'vec2' }
+        return { expr: `${name}(${full})`, kind: 'vec2' }
       }
       case 'complexExp': {
         const a = argNodes[0]
@@ -1672,7 +1676,7 @@ export function jsExprToWGSL_ast(expr) {
       wgsl = `vec2<f32>(${wgslObj.x}, ${wgslObj.y})`
     } else {
       const expr = (wgslObj.expr || '').toString().trim()
-      if (/^vec2<f32>\s*\(/.test(expr) || /^select\s*\(/.test(expr) || /^complexZeta\s*\(/.test(expr)) {
+      if (/^(?:vec2<f32>|select|complexZeta|complexFactorial)\s*\(/.test(expr)) {
         wgsl = expr
       } else {
         const x = expr || '0.0'
@@ -2051,6 +2055,7 @@ function validateVariables(expr) {
     'complexLog',
     'complexLog10',
     'complexZeta',
+    'complexFactorial',
     'complexSin',
     'complexCos',
     'complexTan',

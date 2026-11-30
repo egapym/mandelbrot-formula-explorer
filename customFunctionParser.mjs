@@ -4,6 +4,8 @@
  * Licensed under GPL-3.0.
  */
 
+import { complexFactorial } from './complexFactorial.mjs'
+
 // ============================================================================
 // 定数
 // ============================================================================
@@ -364,7 +366,8 @@ export function compileIterationFunction(functionStr) {
             ${jsCode}
         `
 
-    const compiledFunc = new Function('zReal', 'zImag', 'cReal', 'cImag', 'n', 'history', functionBody)
+    const compiledFunc = new Function('complexFactorial', 'zReal', 'zImag', 'cReal', 'cImag', 'n', 'history', functionBody)
+      .bind(null, complexFactorial)
 
     // 生成した関数が数値ペアを返すか簡単に確認する
     try {
@@ -597,7 +600,8 @@ function createOptimizedFunction(expr) {
             ${optimizedCode}
         `
 
-    const compiledFunc = new Function('zReal', 'zImag', 'cReal', 'cImag', 'n', 'history', functionBody)
+    const compiledFunc = new Function('complexFactorial', 'zReal', 'zImag', 'cReal', 'cImag', 'n', 'history', functionBody)
+      .bind(null, complexFactorial)
 
     // 関数をテストする
     const testResult = compiledFunc(0, 0, 0, 0)
@@ -660,18 +664,53 @@ function optimizeExpression(expr) {
   }
 }
 
+// Convert postfix factorials before operator parsing, so they bind to one
+// operand before powers and unary minus. Keep scientific literals intact.
+function rewritePostfixFactorials(expr) {
+  const parts = []
+  const groups = []
+  let operand = -1
+  let identifier = false
+  for (const [token] of expr.matchAll(/(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|[a-z_]\w*|\s+|./gi)) {
+    if (/^\s/.test(token)) {
+      parts.push(token)
+      continue
+    }
+    const group = groups.at(-1)
+    if (token === '!') {
+      if (operand < 0) throw new Error('Factorial (!) requires a preceding operand. Use (x!)! to repeat it.')
+      const argument = parts.splice(operand).join('').trimEnd()
+      parts.push(`factorial(${argument})`)
+      operand = -1
+      identifier = false
+      continue
+    }
+    if (token === ')' || (token === '|' && group?.closer === '|')) {
+      operand = group?.closer === token ? groups.pop().start : -1
+    } else if (token === '(' || token === '|') {
+      groups.push({ closer: token === '(' ? ')' : '|', start: token === '(' && identifier ? operand : parts.length })
+      operand = -1
+    } else {
+      operand = /^[\w.]/.test(token) ? parts.length : -1
+    }
+    identifier = /^[a-z_]/i.test(token)
+    parts.push(token)
+  }
+  return parts.join('')
+}
+
 /**
  * 式をパースして JavaScript コードに変換する
  */
 function parseExpression(expr) {
-  const removedFunctionMatch = expr.match(/\b(?:floor|min|max|clamp)\s*\(/i)
+  const removedFunctionMatch = expr.match(/\b(?:floor|min|max|clamp|factorial)\s*\(/i)
   if (removedFunctionMatch) {
     const functionName = removedFunctionMatch[0].replace(/\s*\($/, '')
     throw new Error(`Unsupported function: ${functionName}`)
   }
 
   // 数学関数と演算子を置換する
-  let code = expr
+  let code = expr.includes('!') ? rewritePostfixFactorials(expr) : expr
   // 先に pi, e を処理して分割時の誤判定を避ける
   code = code.replace(/\bpi\b/g, '[Math.PI, 0]')
   code = code.replace(/\be\b/g, '[Math.E, 0]')
@@ -794,6 +833,16 @@ function parseExpression(expr) {
   // これをしないと |c*c| が JS では配列同士の乗算になり NaN になる。
   code = code.replace(/\|([^|]+)\|/g, (_, inner) => `[complexAbs(${convertGenericExpression(inner)}), 0]`)
 
+  // Convert factorial arguments only after |...| has become a single operand.
+  for (let i = 0; i < 20; i++) {
+    const updated = replaceNamedFunction(code, 'factorial', (converted, args) => {
+      if (args.length !== 1) throw new Error('Factorial (!) requires a single operand')
+      return `complexFactorial(${converted})`
+    }, true)
+    if (updated === code) break
+    code = updated
+  }
+
   // 関数呼び出しの数値引数を複素数へ変換する
   // 補足: 以前の汎用引数 regex は削除した。
   // named-function 置換ですでに変換されるため、
@@ -830,6 +879,10 @@ function convertGenericExpression(expr) {
     } else {
       break
     }
+  }
+
+  if (NUMBER_LITERAL_PATTERN.test(expr)) {
+    return `[${expr}, 0]`
   }
 
   // まずべき乗演算子を処理する（ネストした関数呼び出しや括弧を含む場合も対応）
@@ -1012,7 +1065,7 @@ function convertGenericExpression(expr) {
           continue // 式の先頭の単項マイナス
         }
         const prevChar = expr[j]
-        if (prevChar === '+' || prevChar === '-' || prevChar === '*' || prevChar === '(' || prevChar === '[') {
+        if ('+-*/(['.includes(prevChar)) {
           continue // 単項マイナスなのでスキップ
         }
       }
@@ -1048,11 +1101,6 @@ function convertGenericExpression(expr) {
   if (expr.startsWith('-')) {
     const inner = expr.substring(1).trim()
     return `complexMultiply([-1, 0], ${convertGenericExpression(inner)})`
-  }
-
-  // 数値リテラルを複素数 [n, 0] に変換
-  if (NUMBER_LITERAL_PATTERN.test(expr)) {
-    return `[${expr}, 0]`
   }
 
   // 基本ケース: z, c, complexSin(z) のような項をそのまま返す
