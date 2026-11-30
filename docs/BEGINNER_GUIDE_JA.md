@@ -173,7 +173,7 @@ JavaScript モジュール、BigInt、Web Workers に対応したブラウザを
 - `z*z + c`: 基本形
 - `sin(z) + c`: 波っぽい複雑な模様
 
-入力後に Enter を押すと反映されます。`How to use the iteration function` から、使える記号・関数・例を確認できます。`z` は現在の値、`c` は各点の座標（Julia では固定した定数）、`i` は虚数単位、`n` は反復番号です。過去の値を参照する `zAt(k)`、`zDelay(k)` も使えますが、GPU で使える `k` は固定の非負整数です。
+入力欄からフォーカスを外すと反映されます。`How to use the iteration function` から、使える記号・関数・例を確認できます。`z` は現在の値、`c` は各点の座標（Julia では固定した定数）、`i` は虚数単位、`n` は反復番号です。過去の値を参照する `zAt(k)`、`zDelay(k)` も使えますが、GPU で使える `k` は固定の非負整数です。
 
 ### `z0`
 
@@ -494,16 +494,3 @@ WebGPU と、ブラウザの一時保存機能（OPFS・Web Locks）が必要で
 ### Buddhabrot が暗い／ほとんど見えない
 
 Brightness を上げ、Gamma を下げてみてください。選んだパレットには黒い色帯もあります。表示範囲を変える、Samples を増やす、Continuous で描き込む、といった方法でも変わります。Anti-Buddhabrot では、Max iterations まで発散しない軌跡が少ない場所は暗くなります。
-
-### キーボードでも操作できる？
-
-入力欄や選択欄を編集中でなければ、次のショートカットが使えます。
-
-| キー | 操作 |
-| --- | --- |
-| `f` | 全画面表示の切り替え |
-| `b` | Render Buddhabrot |
-| `s` | Smooth の切り替え |
-| `+` または `=` | Max iterations を 100 増やす |
-| `-` | Max iterations を 100 減らす |
-| `Backspace` | Reset All Settings |

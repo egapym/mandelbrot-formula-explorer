@@ -125,7 +125,7 @@ async function checkAppDisplay() {
   try {
     for (const stop of [false, true]) {
       draws = 0
-      doc.querySelector('button[title="Start Buddhabrot rendering. Shortcut: b"]').click()
+      doc.getElementById('buddha-render').click()
       await waitFor(() => draws > 0, 'App did not display GPU preview')
       assert(view.disabled, 'App displayed GPU image only after completion')
       const previewDraws = draws

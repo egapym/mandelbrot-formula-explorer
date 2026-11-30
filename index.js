@@ -5370,8 +5370,7 @@ function initAnimationControls() {
       invalidateAnimation()
       updateAnimationUi()
     })
-  // Capture before existing handlers so preparation/playback cannot be changed
-  // by canvas gestures or keyboard shortcuts. Stop and GPU/OFF remain available.
+  // 準備・再生中はキャンバスや設定の操作を先に遮断する。Stop と GPU/OFF は操作できる。
   for (const type of [
     'pointerdown',
     'pointermove',
@@ -5382,7 +5381,6 @@ function initAnimationControls() {
     'wheel',
     'dblclick',
     'click',
-    'keydown',
     'input',
     'change',
   ]) {
@@ -5396,9 +5394,7 @@ function initAnimationControls() {
           !allowed &&
           (target.closest?.('canvas, .canvas-wrap') ||
             (!['wheel', 'touchstart', 'touchmove', 'pointermove', 'mousemove'].includes(type) &&
-              target.closest?.('#settings')) ||
-            type === 'keydown') &&
-          !['Tab', 'PageUp', 'PageDown'].includes(event.key)
+              target.closest?.('#settings')))
         ) {
           event.preventDefault()
           event.stopImmediatePropagation()
@@ -9423,44 +9419,6 @@ function initListeners() {
       _refreshPinnedOrbits()
     }
   })
-  DOM.iterations.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter') {
-      event.preventDefault()
-      event.stopPropagation()
-      try {
-        const val = parseInt(event.target.value, 10)
-        const changed = setIterations(val)
-        if (changed && !BuddhabrotState.isViewEnabled()) {
-          redraw()
-          if (juliaState.active && !isJuliaCanvasInteractionBlockedByBuddhabrot()) syncJuliaRendererSettingsFromMain()
-          _refreshPinnedOrbits()
-        }
-      } catch (e) {
-        console.warn('Error handling Enter on iterations input:', e)
-      }
-    } else {
-      event.stopPropagation()
-    }
-  })
-  // どの座標入力欄でも Enter で座標を適用できるようにする
-  try {
-    const coordIds = ['coordX', 'coordY', 'coordZoom']
-    coordIds.forEach((id) => {
-      const el = document.getElementById(id)
-      if (el) {
-        el.addEventListener('keydown', (ev) => {
-          if (ev.key === 'Enter') {
-            ev.preventDefault()
-            ev.stopPropagation()
-            applyCoordinates()
-          }
-        })
-      }
-    })
-  } catch (e) {
-    console.warn('Error wiring coord Enter handlers:', e)
-  }
-
   // 詳細ポップアップ機能を初期化する（トグルとホバー追跡）
   initDetailsFeature()
 
@@ -9679,18 +9637,6 @@ function initListeners() {
       applyIterationFunction(newVal)
       lastIterationFunctionValue = newVal
     }
-  })
-
-  DOM.iterationFunctionInput.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter') {
-      event.preventDefault()
-      const newVal = event.target.value
-      if (newVal !== lastIterationFunctionValue) {
-        applyIterationFunction(newVal)
-        lastIterationFunctionValue = newVal
-      }
-    }
-    event.stopPropagation()
   })
 
   DOM.gpuToggle.addEventListener('change', (event) => {
@@ -10067,72 +10013,6 @@ function initListeners() {
     }
   } catch (e) {
     console.warn('Error wiring resetPosition button:', e)
-  }
-
-  // キーボードショートカット
-  try {
-    document.addEventListener('keydown', (ev) => {
-      try {
-        const e = ev || window.event
-        const target = e.target || e.srcElement
-        // 入力欄の編集中は無視する
-        if (target && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) return
-
-        const key = e.key
-        // 全画面切替: f
-        if (key === 'f' || key === 'F') {
-          const el = document.getElementById('fullscreen')
-          if (el) el.click()
-          return
-        }
-        // Buddhabrot 実行: b
-        if (key === 'b' || key === 'B') {
-          const el = document.getElementById('buddha-render')
-          if (el) el.click()
-          return
-        }
-        // Smooth 切替: s
-        if (key === 's' || key === 'S') {
-          const el = document.getElementById('smooth')
-          if (el) {
-            el.checked = !el.checked
-            el.dispatchEvent(new Event('change', { bubbles: true }))
-          }
-          return
-        }
-        // 反復回数 +/- : + / = で増加、- で減少
-        if (key === '+' || key === '=') {
-          const it = document.getElementById('max-iterations')
-          if (it) {
-            const val = parseInt(it.value || '0', 10) || 0
-            it.value = val + 100
-            it.dispatchEvent(new Event('change', { bubbles: true }))
-          }
-          return
-        }
-        if (key === '-') {
-          const it = document.getElementById('max-iterations')
-          if (it) {
-            const val = parseInt(it.value || '0', 10) || 0
-            it.value = Math.max(0, val - 100)
-            it.dispatchEvent(new Event('change', { bubbles: true }))
-          }
-          return
-        }
-        // 全設定リセット: Backspace
-        if (key === 'Backspace') {
-          const el = document.getElementById('reset')
-          if (el) el.click()
-          // ブラウザの戻る動作を防ぐ
-          e.preventDefault()
-          return
-        }
-      } catch (innerE) {
-        console.warn('Error in keyboard shortcut handler:', innerE)
-      }
-    })
-  } catch (e) {
-    console.warn('Error wiring keyboard shortcuts:', e)
   }
 
   // z0 入力変更時は状態を更新して再描画する。
