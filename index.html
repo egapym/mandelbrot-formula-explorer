@@ -112,6 +112,7 @@
                   <select
                     id="fractalType"
                     class="form-select form-select-sm py-0"
+                    aria-describedby="fractal-type-zoom-help"
                     title="Select the fractal type or preset to render"
                   >
                     <option value="preset:-1" data-preset-index="-1" disabled>custom</option>
@@ -146,6 +147,10 @@
                     </button>
                   </div>
                 </div>
+              </div>
+              <div id="fractal-type-zoom-help" class="form-text">
+                Mandelbrot supports zoom beyond 10<sup>300</sup>×. Other types reach up to 10<sup>14</sup>× on CPU or
+                10<sup>5</sup>× on WebGPU.
               </div>
             </div>
           </div>
