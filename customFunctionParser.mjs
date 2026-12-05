@@ -710,7 +710,9 @@ function parseExpression(expr) {
   }
 
   // 数学関数と演算子を置換する
-  let code = expr.includes('!') ? rewritePostfixFactorials(expr) : expr
+  // 虚数リテラルを一つの項にする。指数表記の符号も係数の一部として扱う。
+  let code = expr.replace(/(?<![\w.])((?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)\s*i\b/g, '([0, $1])')
+  code = code.includes('!') ? rewritePostfixFactorials(code) : code
   // 先に pi, e を処理して分割時の誤判定を避ける
   code = code.replace(/\bpi\b/g, '[Math.PI, 0]')
   code = code.replace(/\be\b/g, '[Math.E, 0]')
@@ -1094,6 +1096,27 @@ function convertGenericExpression(expr) {
       const left = expr.substring(0, i).trim()
       const right = expr.substring(i + 1).trim()
       return convertBinaryOp(convertGenericExpression(left), char, convertGenericExpression(right))
+    }
+  }
+
+  // 括弧同士の省略乗算は、明示的な乗除算より強く結合する。
+  // (a)(b)/(c)(d) は ((a)*(b))/((c)*(d)) として評価する。
+  depth = 0
+  for (let i = expr.length - 1; i >= 0; i--) {
+    const char = expr[i]
+    if (char === ')' || char === ']') {
+      if (depth === 0 && char === ')') {
+        let next = i + 1
+        while (/\s/.test(expr[next] ?? '')) next++
+        if (expr[next] === '(') {
+          const left = convertGenericExpression(expr.slice(0, i + 1))
+          const right = convertGenericExpression(expr.slice(next))
+          return convertBinaryOp(left, '*', right)
+        }
+      }
+      depth++
+    } else if (char === '(' || char === '[') {
+      depth--
     }
   }
 

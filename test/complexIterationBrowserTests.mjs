@@ -125,6 +125,41 @@ async function run() {
       }
     }
 
+    const rationalExpression = '(z+1-i)(z-1+i)/(z+1i)(z-1-i) + c'
+    for (const [real, inSet] of [
+      [-3, false],
+      [-2.5, true],
+    ]) {
+      const point = [fxp.fromNumber(real), fxp.fromNumber(0)]
+      const task = {
+        w: 1,
+        h: 1,
+        frameWidth: 1,
+        frameHeight: 1,
+        xOffset: 0,
+        yOffset: 0,
+        frameTopLeft: point,
+        frameBottomRight: point,
+        maxIter: 64,
+        smooth: false,
+        supersampling: 0,
+        fractalType: 'custom',
+        iterationFunction: rationalExpression,
+        z0: [0, 0],
+        z0Real: 0,
+        z0Imag: 0,
+        escapeRadius: 4,
+      }
+      const cpu = await new MandelbrotCustom(context).process(task)
+      gpu.iterationFunction = rationalExpression
+      const actual = await gpu.calculate(1, 1, task)
+      assert(gpu.pipeline.pipeline, 'Rational expression test did not run on GPU')
+      assert(!actual.error, actual.error)
+      assert((cpu.values[0] === 2) === inSet, `Unexpected CPU escape classification at c=${real}`)
+      assert(actual.values[0] === cpu.values[0], `CPU/GPU rational expression mismatch at c=${real}`)
+      checks++
+    }
+
     for (const expr of ['z+i', 'c+i', 'z*z+c', '1e21+i', '0.5*i']) {
       for (const maxIter of [4, 5]) {
         for (const escapeRadius of [0.25, 4]) {

@@ -269,6 +269,17 @@ function testNestedComplexAdditionAndSubtractionGrouping() {
   assert.match(wgsl, /-\s*\(\(c\.y\)\s*-\s*\(0\.0\)\)/, 'WGSL must preserve the nested imaginary subtraction')
 }
 
+function testImplicitComplexMultiplication() {
+  const expression = '(z+1-i)(z-1+i)/(z+1i)(z-1-i) + c'
+  const explicit = '((z+1-i)*(z-1+i))/((z+i)*(z-1-i)) + c'
+  const cpu = compileIterationFunction(expression)
+  assert.deepEqual(cpu(0, 0, 0, 0), [-1, 1])
+  assert.deepEqual(cpu(2, 1, 0, 0), [2.25, 0.75])
+  assert.deepEqual(compileIterationFunction('z + .5e-2i')(1, 2, 0, 0), [1, 2.005])
+  assert.equal(jsExprToWGSL_safe(getParsedExpression(expression)), jsExprToWGSL_safe(getParsedExpression(explicit)))
+  assert.throws(() => jsExprToWGSL_safe(getParsedExpression('z + 1foo')), /Unexpected token in WGSL expression/)
+}
+
 async function main() {
   checkComplexRotateCpu()
   testRiemannZetaKnownValues()
@@ -278,6 +289,7 @@ async function main() {
   testOrbitHistoryReferences()
   testGpuModuloSelfIdentity()
   testNestedComplexAdditionAndSubtractionGrouping()
+  testImplicitComplexMultiplication()
   const results = []
   // include a couple of expressions that previously triggered GPU bugs
   results.push(testRenderability('sin(Re(z)) + i*cos(Im(z)) + c'))

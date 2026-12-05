@@ -334,7 +334,10 @@ function parseExprFromString(str) {
   }
 
   const node = parseAddSub()
-  // 末尾まで消費できなくても、識別子として扱って返す
+  consumeWhitespace()
+  if (i < input.length) {
+    throw new Error(`Unexpected token in WGSL expression: ${input.slice(i)}`)
+  }
   return node
 }
 
