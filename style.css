@@ -223,6 +223,7 @@ html.embedded-mode #mandelbrot-canvas {
   height: 100%;
   opacity: 0;
   pointer-events: none;
+  touch-action: none;
   z-index: 4;
 }
 

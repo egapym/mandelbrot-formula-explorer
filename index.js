@@ -3776,7 +3776,7 @@ function realtimeBuddhaGesture(pointers) {
 }
 
 function initRealtimeBuddhaDrag(canvas, kind) {
-  canvas.addEventListener('pointerdown', (event) => {
+  addCanvasInteractionListener(canvas, 'pointerdown', (event) => {
     if (!canNavigateBuddhabrot(kind) || event.button !== 0 || isCanvasContextClick(event)) return
     const drag = beginRealtimeBuddhaNavigation(canvas, kind)
     if (!drag || drag.pointers.size >= 2) return
@@ -3788,7 +3788,7 @@ function initRealtimeBuddhaDrag(canvas, kind) {
     canvas.setPointerCapture(event.pointerId)
     canvas.classList.add('canvas-dragging')
   }, { capture: true })
-  canvas.addEventListener('pointermove', (event) => {
+  addCanvasInteractionListener(canvas, 'pointermove', (event) => {
     const drag = realtimeBuddhaDrag
     if (!drag || drag.canvas !== canvas || !drag.pointers.has(event.pointerId)) return
     event.preventDefault()
@@ -3801,7 +3801,7 @@ function initRealtimeBuddhaDrag(canvas, kind) {
     transformRealtimeBuddhaView(drag, previous, current, factor)
   }, { capture: true })
   for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
-    canvas.addEventListener(type, (event) => {
+    addCanvasInteractionListener(canvas, type, (event) => {
       const drag = realtimeBuddhaDrag
       if (!drag || drag.canvas !== canvas || !drag.pointers.has(event.pointerId)) return
       event.preventDefault()
@@ -3820,7 +3820,7 @@ function initRealtimeBuddhaDrag(canvas, kind) {
       }
     }, { capture: true })
   }
-  canvas.addEventListener('wheel', (event) => {
+  addCanvasInteractionListener(canvas, 'wheel', (event) => {
     if (!canNavigateBuddhabrot(kind)) return
     event.preventDefault()
     event.stopImmediatePropagation()
@@ -3837,7 +3837,7 @@ function initRealtimeBuddhaDrag(canvas, kind) {
   }, { capture: true, passive: false })
   // Suppress the older touch navigation handlers when pointer events own it.
   for (const type of ['touchstart', 'touchmove', 'touchend', 'touchcancel', 'click']) {
-    canvas.addEventListener(type, (event) => {
+    addCanvasInteractionListener(canvas, type, (event) => {
       if (!canNavigateBuddhabrot(kind)) return
       event.preventDefault()
       event.stopImmediatePropagation()
@@ -9026,9 +9026,9 @@ function initListeners() {
   window.addEventListener('pointercancel', clearDragCursors, { capture: true })
   window.addEventListener('blur', clearDragCursors)
 
-  canvasElement.addEventListener('mousedown', onMouseDown)
-  canvasElement.addEventListener('mousemove', onMouseMove)
-  canvasElement.addEventListener('mouseup', onMouseUp)
+  addCanvasInteractionListener(canvasElement, 'mousedown', onMouseDown)
+  addCanvasInteractionListener(canvasElement, 'mousemove', onMouseMove)
+  addCanvasInteractionListener(canvasElement, 'mouseup', onMouseUp)
   canvasElement.addEventListener('mouseleave', () => {
     canvasElement.style.cursor = ''
     mainOrbitHoverActive = false
@@ -9049,24 +9049,24 @@ function initListeners() {
       }
     }
   })
-  canvasElement.addEventListener('click', (evt) => {
+  addCanvasInteractionListener(canvasElement, 'click', (evt) => {
     if (Date.now() < suppressOrbitClickUntil) return
     if (!orbitDrawEnabled || _orbitPinDragged) return
     _togglePinnedOrbitAtClient(evt.clientX, evt.clientY)
   })
 
-  canvasElement.addEventListener('wheel', handleScroll, {
+  addCanvasInteractionListener(canvasElement, 'wheel', handleScroll, {
     passive: false,
   })
 
   // Julia キャンバス用の独立スクロールズーム
   if (juliaCanvasElement) {
-    juliaCanvasElement.addEventListener('wheel', handleJuliaScroll, {
+    addCanvasInteractionListener(juliaCanvasElement, 'wheel', handleJuliaScroll, {
       passive: false,
     })
-    juliaCanvasElement.addEventListener('mousedown', onJuliaMouseDown)
-    juliaCanvasElement.addEventListener('mousemove', onJuliaMouseMove)
-    juliaCanvasElement.addEventListener('mouseup', onJuliaMouseUp)
+    addCanvasInteractionListener(juliaCanvasElement, 'mousedown', onJuliaMouseDown)
+    addCanvasInteractionListener(juliaCanvasElement, 'mousemove', onJuliaMouseMove)
+    addCanvasInteractionListener(juliaCanvasElement, 'mouseup', onJuliaMouseUp)
     juliaCanvasElement.addEventListener('mouseleave', () => {
       if (juliaCanvasElement) juliaCanvasElement.style.cursor = ''
       juliaOrbitHoverActive = false
@@ -9081,13 +9081,14 @@ function initListeners() {
         }
       }
     })
-    juliaCanvasElement.addEventListener('click', (evt) => {
+    addCanvasInteractionListener(juliaCanvasElement, 'click', (evt) => {
       if (Date.now() < suppressJuliaOrbitClickUntil) return
       if (isJuliaCanvasInteractionBlockedByBuddhabrot()) return
       if (!orbitDrawEnabled || _juliaPinDragged || !juliaState.active) return
       _togglePinnedJuliaOrbitAtClient(evt.clientX, evt.clientY)
     })
-    juliaCanvasElement.addEventListener(
+    addCanvasInteractionListener(
+      juliaCanvasElement,
       'touchstart',
       (evt) => {
         if (!juliaState.active || !juliaState.renderer) return
@@ -9122,7 +9123,8 @@ function initListeners() {
       },
       { passive: false },
     )
-    juliaCanvasElement.addEventListener(
+    addCanvasInteractionListener(
+      juliaCanvasElement,
       'touchmove',
       (evt) => {
         if (!juliaState.active || !juliaState.renderer) return
@@ -9231,7 +9233,7 @@ function initListeners() {
       },
       { passive: false },
     )
-    juliaCanvasElement.addEventListener('touchend', (evt) => {
+    addCanvasInteractionListener(juliaCanvasElement, 'touchend', (evt) => {
       if (isJuliaCanvasInteractionBlockedByBuddhabrot()) {
         onJuliaMouseUp()
         juliaLastTouchDistance = null
@@ -9250,7 +9252,7 @@ function initListeners() {
       }
       if (detailEnabled) _renderDetailIndicator()
     })
-    juliaCanvasElement.addEventListener('touchcancel', () => {
+    addCanvasInteractionListener(juliaCanvasElement, 'touchcancel', () => {
       onJuliaMouseUp()
       juliaLastTouchDistance = null
       juliaLastTouchCenter = null
@@ -9258,7 +9260,8 @@ function initListeners() {
     })
   }
 
-  canvasElement.addEventListener(
+  addCanvasInteractionListener(
+    canvasElement,
     'touchstart',
     (evt) => {
       if (evt.cancelable && evt.touches.length >= 1) evt.preventDefault()
@@ -9282,7 +9285,8 @@ function initListeners() {
     },
     { passive: false },
   )
-  canvasElement.addEventListener(
+  addCanvasInteractionListener(
+    canvasElement,
     'touchmove',
     (evt) => {
       if (evt.touches.length === 1) {
@@ -9390,7 +9394,7 @@ function initListeners() {
     },
     { passive: false },
   )
-  canvasElement.addEventListener('touchend', (evt) => {
+  addCanvasInteractionListener(canvasElement, 'touchend', (evt) => {
     const touch = orbitTouchTapCandidate && evt.changedTouches?.length === 1 ? evt.changedTouches[0] : null
     onMouseUp(evt)
     lastTouchDistance = null
@@ -9405,7 +9409,7 @@ function initListeners() {
     if (detailEnabled) _renderDetailIndicator()
     // evt.preventDefault()
   })
-  canvasElement.addEventListener('touchcancel', () => {
+  addCanvasInteractionListener(canvasElement, 'touchcancel', () => {
     dragStart = null
     lastTouchDistance = null
     lastTouchCenter = null
@@ -10851,20 +10855,36 @@ function isCanvasContextClick(event) {
   return event.button === 2 || (event.button === 0 && event.ctrlKey && navigator.platform.startsWith('Mac'))
 }
 
+function addCanvasInteractionListener(canvas, type, listener, options) {
+  canvas.parentElement.addEventListener(type, (event) => {
+    if (event.target === canvas || event.target.classList?.contains('canvas-save-image')) listener(event)
+  }, options)
+}
+
 function initNativeCanvasSave(canvas) {
   let image
+  let clickX
+  let clickY
+  const wrapper = canvas.parentElement
 
   function releaseImage() {
-    // 標準メニューのヒットテストが終わってから、キャンバスへの入力を戻す。
-    const target = image
-    requestAnimationFrame(() => target?.classList.remove('active'))
+    image?.classList.remove('active')
   }
 
-  canvas.parentElement.addEventListener('contextmenu', releaseImage)
-  canvas.addEventListener('mousedown', (event) => {
+  // ブラウザーが「画像をコピー」の実行時にも座標から画像を取得できるよう、
+  // 次にページ上で操作が再開されるまで合成画像を残す。
+  wrapper.addEventListener('pointermove', (event) => {
+    if (event.clientX !== clickX || event.clientY !== clickY) releaseImage()
+  })
+  wrapper.addEventListener('click', releaseImage)
+  wrapper.addEventListener('wheel', releaseImage, { passive: true })
+
+  addCanvasInteractionListener(canvas, 'mousedown', (event) => {
     if (!isCanvasContextClick(event)) return
     // contextmenu の対象になる前に、ホバー軌道を含めた PNG を用意する。
     const snapshot = captureCanvasForExport(canvas)
+    clickX = event.clientX
+    clickY = event.clientY
     image?.remove()
     image = new Image()
     image.className = 'canvas-save-image active'
@@ -10872,8 +10892,6 @@ function initNativeCanvasSave(canvas) {
     image.draggable = false
     image.src = snapshot.toDataURL('image/png')
     canvas.after(image)
-    // メニューが開かずに右ボタンを離した場合も、画像のヒットテストを解除する。
-    window.addEventListener('mouseup', releaseImage, { capture: true, once: true })
   })
 }
 
