@@ -50,7 +50,7 @@ export const functionPresets = [
   { expr: 'tanh(z*z) + c', label: 'tanh square', z0Real: 0, z0Imag: 0 },
   { expr: 'z*z + 0.1*arg(Re(z+c) - i*Im(z+c)) + c', label: 'argument drift', z0Real: 0, z0Imag: 0 },
   { expr: 'z*z + c/(1+abs2(z))', label: 'abs2 damping', z0Real: 0, z0Imag: 0 },
-  { expr: 'rotate(z*z, -pi/2) + c', label: 'z^2 rotated 90°', z0Real: 0, z0Imag: 0, coordX: 0, coordY: 0.5 },
+  { expr: 'rotate(z*z, pi/2) + c', label: 'z^2 rotated 90°', z0Real: 0, z0Imag: 0, coordX: 0, coordY: 0.5 },
   { expr: 'conj(fold(z))^2 + c', label: 'fold mirror', z0Real: 0, z0Imag: 0 },
   { expr: 'boxFold(z, 1.2)^2 + c', label: 'boxFold mirror', z0Real: 0, z0Imag: 0 },
   { expr: 'conj(fract(conj(z*z))) + c', label: 'fract tiling', z0Real: 0, z0Imag: 0 },
