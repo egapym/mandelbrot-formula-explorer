@@ -88,6 +88,38 @@ assert.equal(completed, 1)
 second.terminate()
 console.log('PASS: pooled worker reuse ignores stale completion from prior runner')
 
+const navigation = makeRunner(() => {})
+const previewDensities = []
+navigation.onChunk = () => previewDensities.push(navigation.densityR[0])
+const previewJob = { continuous: true, showEmptyPreview: true }
+await navigation.start(previewJob)
+const navigationWorker = navigation.workers[0]
+const sendNavigationProgress = (done, jobId = navigation._currentJobId) => {
+  navigationWorker.onmessage({ data: { type: 'progress', done, jobId }, target: navigationWorker })
+}
+const emptyViewJobId = navigation._currentJobId
+sendNavigationProgress(0)
+assert.deepEqual(previewDensities, [])
+sendNavigationProgress(100)
+sendNavigationProgress(200)
+assert.deepEqual(previewDensities, [0], 'An empty Continuous view must replace its preview once')
+
+navigation.stop()
+await navigation.start(previewJob)
+sendNavigationProgress(300, emptyViewJobId)
+navigationWorker.onmessage({ data: {
+  type: 'chunk', jobId: navigation._currentJobId,
+  chunk: { x: 0, y: 0, w: 2, h: 2, indices: [0], r: [1], g: [0], b: [0] },
+}, target: navigationWorker })
+sendNavigationProgress(100)
+assert.deepEqual(previewDensities, [0, 1], 'Stale progress and a real chunk must not trigger an empty preview')
+
+navigation.stop()
+await navigation.start({ ...previewJob, samplingCenter: { x: 0, y: 0 } })
+sendNavigationProgress(100)
+assert.deepEqual(previewDensities, [0, 1], 'A separate sampling range must keep the preview until a real chunk arrives')
+navigation.terminate()
+
 const frames = new Map()
 let frameId = 0
 let currentTime = 0

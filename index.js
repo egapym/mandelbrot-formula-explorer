@@ -3610,7 +3610,7 @@ function finishRealtimeBuddhaDrag() {
   updateCoordinateInputs()
   showZoomFactor()
   updatePermalink()
-  startBuddhaRender().catch((error) => {
+  startBuddhaRender({ showEmptyPreview: true }).catch((error) => {
     buddhaRenderPending = false
     console.warn('Could not render Buddhabrot after navigation:', error)
   })
@@ -3707,6 +3707,7 @@ function requestRealtimeBuddhaFrame(drag) {
     // A saved CPU render can be followed by GPU navigation (and vice versa).
     // Keep the request mode consistent with the current runner selection.
     gpu: !!DOM.buddha.gpu?.checked,
+    showEmptyPreview: true,
     width: drag.canvas.width, height: drag.canvas.height,
     samples: !DOM.buddha.continuous?.checked && supersampling > 1
       ? Math.floor(samples * supersampling * supersampling) : samples,
@@ -4100,6 +4101,7 @@ function getBuddhaRenderParams(target, { samples, renderDelay, brightness, gamma
 
 async function startBuddhaRender({
   preserveSourceRender = false, captureFractalImage = true, animationFrameParams = null,
+  showEmptyPreview = false,
 } = {}) {
   clearBuddhaContinuousStop()
   if (!animationFrameParams) invalidateAnimation()
@@ -4527,6 +4529,7 @@ async function startBuddhaRender({
   // Source navigation needs partial images before the configured sample
   // budget completes; keep the budget and all numerical settings unchanged.
   renderParams.interactive = preserveSourceRender
+  renderParams.showEmptyPreview = showEmptyPreview
   lastBuddhaRenderParams = renderParams
   if (continuous) {
     hideProgressMonitor(getBuddhabrotProgressMonitor(target.kind))

@@ -322,6 +322,7 @@ export class BuddhabrotRunner {
     this._jobSequence = (this._jobSequence || 0) + 1
     this._currentJobId = `${this._runnerId}:${this._jobSequence}`
     this._pendingWorkers = 0
+    this._showEmptyPreview = !!params.showEmptyPreview && !params.samplingCenter
 
     // 内部バッファを現在の描画サイズに合わせて作り直す
     // これにより前回と異なるサイズのデータが混ざって
@@ -541,7 +542,14 @@ export class BuddhabrotRunner {
         // 例外時は元の挙動に戻す
         this.onProgress(data)
       }
+      if (this._showEmptyPreview && data.done > 0 && this.running && data.jobId === this._currentJobId) {
+        // 軌道点がない間も、操作前のプレビューを現在の密度で一度だけ置き換える。
+        this._showEmptyPreview = false
+        const empty = new Float32Array(0)
+        this.onChunk({ x: 0, y: 0, w: 0, h: 0, r: empty, g: empty, b: empty })
+      }
     } else if (data.type === 'chunk') {
+      this._showEmptyPreview = false
       if (data.chunk.presentationId !== undefined) {
         this._presentationQueue.push({ data, worker: e.target })
         this._schedulePresentation()
