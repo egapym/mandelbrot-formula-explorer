@@ -324,10 +324,10 @@ export class BuddhabrotWebGPU {
     let random = samplePair(id * spt + si);
 ${samplingRadius ? `    let radius = ${samplingRadius.toExponential(16)} * sqrt(random.x);
     let angle = 6.283185307179586 * random.y;
-    let sample = vec2<f32>(u.samplingCenterX, u.samplingCenterY) + radius * vec2<f32>(cos(angle), sin(angle));` : `	    let rpx = random.x * f32(u.width);
+    let sample = vec2<f32>(u.samplingCenterX + radius * cos(angle), u.samplingCenterY - radius * sin(angle));` : `	    let rpx = random.x * f32(u.width);
 	    let rpy = random.y * u.samplingHeight;
 	  let rx = (rpx - halfW) * invDenom_local + u.samplingCenterX;
-	  let ry = (rpy - halfH) * invDenom_local + u.samplingCenterY;
+	  let ry = u.samplingCenterY - (rpy - halfH) * invDenom_local;
 	    let sample = vec2<f32>(rx, ry);`}
 
 	    let c = select(sample, vec2<f32>(u.juliaCr, u.juliaCi), u.isJulia != 0u);
@@ -447,7 +447,7 @@ fn coordToIndex(x: f32, y: f32) -> vec2<f32> {
   let scale = u.zoom * f32(u.width);
   // CPU レンダラーと同じ座標変換を使う。横方向の表示幅は 4 / zoom
   let fx = ((${displayCoordinates.real}) - u.centerX) * scale / 4.0 + f32(u.width) / 2.0;
-  let fy = ((${displayCoordinates.imag}) - u.centerY) * scale / 4.0 + f32(u.height) / 2.0;
+  let fy = (u.centerY - (${displayCoordinates.imag})) * scale / 4.0 + f32(u.height) / 2.0;
   return vec2<f32>(fx, fy);
 }
 
@@ -657,12 +657,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     u32view[10] = bandModeVal
     // まず固定部分の u32 を書き込む
     device.queue.writeBuffer(uniformBuf, 0, u32view.buffer, 0, u32view.byteLength)
-    const f32view = new Float32Array([params.center?.x ?? 0.0, params.center?.y ?? 0.0, params.zoom ?? 1.0])
+    const f32view = new Float32Array([params.center?.x ?? 0.0, 0 - (params.center?.y ?? 0), params.zoom ?? 1.0])
     // centerX, centerY, zoom を byte offset 44 から書き込む
     device.queue.writeBuffer(uniformBuf, 44, f32view.buffer, 0, f32view.byteLength)
     // 必要なら z0 を center/zoom の後ろへ書き込む
     const z0x = params.z0Real !== undefined ? params.z0Real : 0.0
-    const z0y = params.z0Imag !== undefined ? params.z0Imag : 0.0
+    const z0y = params.z0Imag ?? 0
     const z0view = new Float32Array([z0x, z0y])
     device.queue.writeBuffer(uniformBuf, 56, z0view.buffer, 0, z0view.byteLength)
     // escapeRadius を offset 64 に書き込む
@@ -671,13 +671,13 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     const isJulia = fractalType === 'julia' || fractalType === 'julia-custom'
     const isJuliaView = new Uint32Array([isJulia ? 1 : 0])
     device.queue.writeBuffer(uniformBuf, 68, isJuliaView.buffer, 0, isJuliaView.byteLength)
-    const juliaView = new Float32Array([params.juliaRe ?? 0.0, params.juliaIm ?? 0.0])
+    const juliaView = new Float32Array([params.juliaRe ?? 0, params.juliaIm ?? 0])
     device.queue.writeBuffer(uniformBuf, 72, juliaView.buffer, 0, juliaView.byteLength)
     // Sampling coordinates are independent of the display transform at offset 44.
     const samplingCenter = params.samplingCenter || params.center
     const samplingView = new Float32Array([
       samplingCenter?.x ?? 0.0,
-      samplingCenter?.y ?? 0.0,
+      0 - (samplingCenter?.y ?? 0),
       params.samplingZoom || params.zoom || 1.0,
       params.samplingAspect === undefined ? height : params.samplingAspect * width,
     ])

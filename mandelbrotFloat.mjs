@@ -38,7 +38,7 @@ export class MandelbrotFloat {
     // z0 が指定されていれば使う
     if (task.z0Real !== undefined && task.z0Imag !== undefined) {
       this.z0Real = task.z0Real
-      this.z0Imag = task.z0Imag
+      this.z0Imag = 0 - task.z0Imag
     } else {
       this.z0Real = undefined
       this.z0Imag = undefined
@@ -48,7 +48,7 @@ export class MandelbrotFloat {
     // Julia 集合用の固定 c を受け取る
     if (task.fractalType === 'julia') {
       this.juliaRe = task.juliaRe !== undefined ? task.juliaRe : 0.0
-      this.juliaIm = task.juliaIm !== undefined ? task.juliaIm : 0.0
+      this.juliaIm = 0 - (task.juliaIm ?? 0)
     }
 
     const frameTopLeftFloat = task.frameTopLeft.map((fixed) => fixed.toNumber())

@@ -331,7 +331,8 @@ export class MandelbrotCustomWebGPU {
       }
     }
 
-    const result = await this.pipeline.run(params)
+    // 行方向の座標を描画開始時に変換し、シェーダーでは複素平面のまま反復する。
+    const result = await this.pipeline.run({ ...params, refi: 0 - params.refi, ddi0: 0 - params.ddi0, ddi: 0 - params.ddi })
     await this.pipeline.finish()
     return result
   }
@@ -617,7 +618,8 @@ ${historyAfter}
   }
 
   // Compute sign of z at escape point
-  let sameSign = (z.x >= 0.0) == (z.y >= 0.0);
+  let screenY = 0.0 - z.y;
+  let sameSign = (z.x >= 0.0) == (screenY >= 0.0);
   let signVal = select(2u, 1u, sameSign);
 
   ${
@@ -632,11 +634,11 @@ ${historyAfter}
     smoothVal = u32(floor(${SHADER_CONSTANTS.SMOOTH_SCALE} - ${SHADER_CONSTANTS.SMOOTH_SCALE} * (nu - nuFloor)));
   }
 
-  return IterResult(u32(max(0, iter) + ${SHADER_CONSTANTS.ESCAPE_OFFSET}), smoothVal, signVal, z.x, z.y);
+  return IterResult(u32(max(0, iter) + ${SHADER_CONSTANTS.ESCAPE_OFFSET}), smoothVal, signVal, z.x, screenY);
   `
       : `
   // No smooth coloring - return iteration count directly
-  return IterResult(u32(max(0, iter) + ${SHADER_CONSTANTS.ESCAPE_OFFSET}), 0u, signVal, z.x, z.y);
+  return IterResult(u32(max(0, iter) + ${SHADER_CONSTANTS.ESCAPE_OFFSET}), 0u, signVal, z.x, screenY);
   `
   }
 }
@@ -755,7 +757,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     offset += 4
     specView.setFloat32(offset, params.juliaC?.[0] ?? 0.0, true)
     offset += 4
-    specView.setFloat32(offset, params.juliaC?.[1] ?? 0.0, true)
+    specView.setFloat32(offset, params.juliaC?.[1] ?? 0, true)
 
     device.queue.writeBuffer(specBuffer, 0, specData)
 

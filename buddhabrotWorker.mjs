@@ -245,6 +245,7 @@ async function runSampling(opts) {
   const checkComponentLimit = escapeRadiusSq >= 1e40
   const fixedJuliaRe = typeof opts.juliaRe === 'number' ? opts.juliaRe : 0
   const fixedJuliaIm = typeof opts.juliaIm === 'number' ? opts.juliaIm : 0
+  const initialIm = typeof opts.z0Imag === 'number' ? opts.z0Imag : 0
 
   // パレット入力を正規化する。対応形式は { bands: [{ color, ratio }, ...] } のみ
   let bands = null
@@ -271,17 +272,19 @@ async function runSampling(opts) {
   const left = center.x - (1 / zoom) * SAMPLING_CONFIG.VIEW_SPAN
   const right = center.x + (1 / zoom) * SAMPLING_CONFIG.VIEW_SPAN
   const aspect = height / width
-  const top = center.y - (1 / zoom) * SAMPLING_CONFIG.VIEW_SPAN * aspect
-  const bottom = center.y + (1 / zoom) * SAMPLING_CONFIG.VIEW_SPAN * aspect
+  // 表示の上端から下端に向けて、虚部は減る。
+  const top = -center.y + (1 / zoom) * SAMPLING_CONFIG.VIEW_SPAN * aspect
+  const bottom = -center.y - (1 / zoom) * SAMPLING_CONFIG.VIEW_SPAN * aspect
   // Sampling may use the initial view while orbit hits still map to the current view.
   const samplingCenter = opts.samplingCenter || center
   const samplingRadius = Number.isFinite(opts.samplingRadius) && opts.samplingRadius > 0 ? opts.samplingRadius : 0
   const samplingZoom = opts.samplingZoom || zoom
   const samplingAspect = opts.samplingAspect ?? aspect
   const sampleLeft = samplingCenter.x - SAMPLING_CONFIG.VIEW_SPAN / samplingZoom
-  const sampleTop = samplingCenter.y - (SAMPLING_CONFIG.VIEW_SPAN / samplingZoom) * samplingAspect
+  const sampleCenterIm = 0 - samplingCenter.y
+  const sampleTop = sampleCenterIm + (SAMPLING_CONFIG.VIEW_SPAN / samplingZoom) * samplingAspect
   const sampleRight = samplingCenter.x + SAMPLING_CONFIG.VIEW_SPAN / samplingZoom
-  const sampleBottom = samplingCenter.y + (SAMPLING_CONFIG.VIEW_SPAN / samplingZoom) * samplingAspect
+  const sampleBottom = sampleCenterIm - (SAMPLING_CONFIG.VIEW_SPAN / samplingZoom) * samplingAspect
   const sampleWidth = sampleRight - sampleLeft
   const sampleHeight = sampleBottom - sampleTop
 
@@ -477,7 +480,8 @@ async function runSampling(opts) {
     const radius = samplingRadius ? samplingRadius * Math.sqrt(randomX) : 0
     const angle = samplingRadius ? 2 * Math.PI * randomY : 0
     const sampleRe = samplingRadius ? samplingCenter.x + radius * Math.cos(angle) : sampleLeft + randomX * sampleWidth
-    const sampleIm = samplingRadius ? samplingCenter.y + radius * Math.sin(angle) : sampleTop + randomY * sampleHeight
+    // 上端から下端への標本順を維持しつつ、虚数軸で標本座標を生成する。
+    const sampleIm = samplingRadius ? sampleCenterIm - radius * Math.sin(angle) : sampleTop + randomY * sampleHeight
     const cr = isJulia ? fixedJuliaRe : sampleRe
     const ci = isJulia ? fixedJuliaIm : sampleIm
 
@@ -488,7 +492,7 @@ async function runSampling(opts) {
       // 反復を開始
       // Julia は画素側を z0 とし、Mandelbrot / Custom は従来どおり固定 z0 から始める
       let zx = isJulia ? sampleRe : typeof opts.z0Real === 'number' ? opts.z0Real : 0
-      let zy = isJulia ? sampleIm : typeof opts.z0Imag === 'number' ? opts.z0Imag : 0
+      let zy = isJulia ? sampleIm : initialIm
       if (
         !(zx * zx + zy * zy <= escapeRadiusSq) ||
         (checkComponentLimit && (Math.abs(zx) >= 1e20 || Math.abs(zy) >= 1e20))

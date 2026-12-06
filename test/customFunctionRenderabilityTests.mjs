@@ -280,8 +280,21 @@ function testImplicitComplexMultiplication() {
   assert.throws(() => jsExprToWGSL_safe(getParsedExpression('z + 1foo')), /Unexpected token in WGSL expression/)
 }
 
+function testGpuRotationSpecialization() {
+  const quarterTurn = jsExprToWGSL_safe(getParsedExpression('rotate(z*z, -pi/2) + c'))
+  assert.match(quarterTurn, /\.yx \* vec2<f32>\(1\.0, -1\.0\)/)
+  assert.doesNotMatch(quarterTurn, /rotationCosSin|exp\(/)
+  const imaginaryAngle = jsExprToWGSL_safe(getParsedExpression('rotate(c, i*|Im(z)|)'))
+  assert.match(imaginaryAngle, /exp\(-\(+abs\(z\.y\)/)
+  assert.doesNotMatch(imaginaryAngle, /rotationCosSin|length\(/)
+  const realAngle = jsExprToWGSL_safe(getParsedExpression('rotate(z*z, Re(z)) + c'))
+  assert.equal([...realAngle.matchAll(/rotationCosSin\(/g)].length, 1)
+  assert.doesNotMatch(realAngle, /exp\(/)
+}
+
 async function main() {
   checkComplexRotateCpu()
+  testGpuRotationSpecialization()
   testRiemannZetaKnownValues()
   testFactorialKnownValues()
   testRemovedFunctionsAreUnavailable()

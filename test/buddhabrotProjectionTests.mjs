@@ -141,7 +141,6 @@ test('actual CPU worker projects hits while retaining original orbit and escape 
       postMessage(message) {
         if (message.type === 'chunk') for (const index of message.chunk.indices) pixels.add(index)
       },
-      compileIterationFunction,
       getBuddhabrotProjection,
       DEFAULT_RENDER_POINT_BATCH_SIZE,
       normalizeRenderPointBatchSize,
@@ -175,7 +174,7 @@ test('actual CPU worker projects hits while retaining original orbit and escape 
     assert.deepEqual(hits, display, expr)
     assert.deepEqual(
       [...pixels].sort((a, b) => a - b),
-      display.map(([x, y]) => Math.floor(y * 2 + 16) * 32 + Math.floor(x * 2 + 16)).sort((a, b) => a - b),
+      display.map(([x, y]) => Math.floor(16 - y * 2) * 32 + Math.floor(x * 2 + 16)).sort((a, b) => a - b),
       expr,
     )
   }

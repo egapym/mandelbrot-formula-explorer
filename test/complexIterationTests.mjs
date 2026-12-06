@@ -23,7 +23,6 @@ async function sample(expr, options = {}, oracle) {
     setTimeout,
     Date,
     Math: Object.assign(Object.create(Math), { random: () => 0.25 }),
-    compileIterationFunction,
     getBuddhabrotProjection,
     DEFAULT_RENDER_POINT_BATCH_SIZE,
     normalizeRenderPointBatchSize,
@@ -46,7 +45,10 @@ async function sample(expr, options = {}, oracle) {
     ...options,
     iterationFunctionCompiled(zr, zi, cr, ci, n, history) {
       const actual = compiled(zr, zi, cr, ci, n, history)
-      if (oracle) assert.deepEqual(actual, oracle([zr, zi], [cr, ci]), expr)
+      if (oracle) {
+        const expected = oracle([zr, zi], [cr, ci])
+        assert.deepEqual(actual.map(value => value + 0), expected.map(value => value + 0), expr)
+      }
       return actual
     },
   })
@@ -56,6 +58,7 @@ async function sample(expr, options = {}, oracle) {
 const add = (a, b) => [a[0] + b[0], a[1] + b[1]]
 const mul = (a, b) => [a[0] * b[0] - a[1] * b[1], a[0] * b[1] + a[1] * b[0]]
 const cases = [
+  ['4+Im(c)', (_z, c) => [4 + c[1], 0]],
   ['z+i', (z) => add(z, [0, 1])],
   ['c*i', (_z, c) => [-c[1], c[0]]],
   ['c+i', (_z, c) => add(c, [0, 1])],
@@ -65,6 +68,15 @@ const cases = [
   ['z*z+c+i', (z, c) => add(add(mul(z, z), c), [0, 1])],
   ['z*z+i+c/i', (z, c) => add(add(mul(z, z), [0, 1]), [c[1], -c[0]])],
 ]
+
+test('iteration reads z, c and their history on the same imaginary axis', () => {
+  const iterate = compileIterationFunction('z + c + zAt(0) + zDelay(1)')
+  const history = { z: [] }
+  const first = iterate(0, 0.25, 0, 0.5, 0, history)
+  assert.deepEqual(first, [0, 1])
+  assert.deepEqual(iterate(...first, 0, 0.5, 1, history), [0, 2])
+  assert.deepEqual(history.z, [[0, 0.25], [0, 1]])
+})
 
 test('ordinary CPU and Buddhabrot match independent complex arithmetic and escape classification', async () => {
   for (const [expr, oracle] of cases) {
@@ -117,8 +129,8 @@ test('Smooth preserves escape classification for custom/Julia formulas and all s
             frameHeight: 1,
             xOffset: 0,
             yOffset: 0,
-            frameTopLeft: [fxp.fromNumber(0), fxp.fromNumber(fractalType === 'custom' ? 5 : 0)],
-            frameBottomRight: [fxp.fromNumber(0), fxp.fromNumber(fractalType === 'custom' ? 5 : 0)],
+            frameTopLeft: [fxp.fromNumber(0), fxp.fromNumber(fractalType === 'custom' ? -5 : 0)],
+            frameBottomRight: [fxp.fromNumber(0), fxp.fromNumber(fractalType === 'custom' ? -5 : 0)],
             maxIter: 16,
             fractalType,
             iterationFunction: expr,

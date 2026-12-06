@@ -108,7 +108,7 @@ export class MandelbrotCustom {
     // 'julia-custom' 用の固定 c を受け取る
     if (task.fractalType === 'julia-custom') {
       this.juliaRe = task.juliaRe !== undefined ? task.juliaRe : DEFAULT_JULIA_PARAM
-      this.juliaIm = task.juliaIm !== undefined ? task.juliaIm : DEFAULT_JULIA_PARAM
+      this.juliaIm = task.juliaIm ?? DEFAULT_JULIA_PARAM
     }
     const w = task.w
     const h = task.h
@@ -127,8 +127,11 @@ export class MandelbrotCustom {
       }
     }
 
-    const frameTopLeftFloat = task.frameTopLeft.map((fixed) => fixed.toNumber())
-    const frameBottomRightFloat = task.frameBottomRight.map((fixed) => fixed.toNumber())
+    // フレーム境界を虚数軸に変換し、反復と履歴はそのまま複素平面で扱う。
+    const [left, screenTop] = task.frameTopLeft
+    const [right, screenBottom] = task.frameBottomRight
+    const frameTopLeftFloat = [left.toNumber(), 0 - screenTop.toNumber()]
+    const frameBottomRightFloat = [right.toNumber(), 0 - screenBottom.toNumber()]
     const topLeftFloat = [
       frameTopLeftFloat[0] + (task.xOffset * (frameBottomRightFloat[0] - frameTopLeftFloat[0])) / task.frameWidth,
       frameTopLeftFloat[1] + (task.yOffset * (frameBottomRightFloat[1] - frameTopLeftFloat[1])) / task.frameHeight,
@@ -245,7 +248,7 @@ export class MandelbrotCustom {
               const ci = isJulia ? jIm : sIm
               const z0r = isJulia ? sRe : (this.z0Real ?? 0.0)
               const z0i = isJulia ? sIm : (this.z0Imag ?? 0.0)
-              sum += calculatePixelOrbitTrap(cr, ci, z0r, z0i, fn, this.max_iter, trapSpec, escapeRadius)
+              sum += calculatePixelOrbitTrap(cr, ci, z0r, z0i, fn, this.max_iter, trapSpec, escapeRadius, -1)
             }
           }
           otData[y * w + x] = sum / (samples * samples)
@@ -254,7 +257,7 @@ export class MandelbrotCustom {
           const ci = isJulia ? jIm : im
           const z0r = isJulia ? re : (this.z0Real ?? 0.0)
           const z0i = isJulia ? im : (this.z0Imag ?? 0.0)
-          otData[y * w + x] = calculatePixelOrbitTrap(cr, ci, z0r, z0i, fn, this.max_iter, trapSpec, escapeRadius)
+          otData[y * w + x] = calculatePixelOrbitTrap(cr, ci, z0r, z0i, fn, this.max_iter, trapSpec, escapeRadius, -1)
         }
       }
     }
@@ -527,6 +530,7 @@ export class MandelbrotCustom {
           this.max_iter,
           this._trapSpec,
           this.escapeRadius,
+          -1,
         )
       }
     }
@@ -573,7 +577,7 @@ export class MandelbrotCustom {
         zq = SAFE_SENTINEL * SAFE_SENTINEL
       }
     }
-    return [Math.max(0, iter) + ITERATION_CONFIG.ESCAPE_OFFSET, zq, zReal, zImag]
+    return [Math.max(0, iter) + ITERATION_CONFIG.ESCAPE_OFFSET, zq, zReal, 0 - zImag]
   }
 
   /**
@@ -627,6 +631,6 @@ export class MandelbrotCustom {
         zq = SAFE_SENTINEL * SAFE_SENTINEL
       }
     }
-    return [Math.max(0, iter) + ITERATION_CONFIG.ESCAPE_OFFSET, zq, zReal, zImag]
+    return [Math.max(0, iter) + ITERATION_CONFIG.ESCAPE_OFFSET, zq, zReal, 0 - zImag]
   }
 }

@@ -184,3 +184,17 @@ test('trap preparation notices mutations of the same spec object', () => {
     assert.equal(value(spec), value({ ...spec }))
   }
 })
+
+test('orbit traps project an upward imaginary axis into the same trap geometry', () => {
+  const step = (_zr, _zi, cr, ci) => [cr, ci]
+  for (const shape of ['triangle', 'parabola', 'bitmap']) {
+    const spec = {
+      shape, mode: 'closest', tx: 0.1, ty: -0.2, size: 1, angle: 0.4,
+      bitmapWidth: 1, bitmapHeight: 2,
+      bitmapData: new Uint8ClampedArray([255, 0, 0, 255, 0, 0, 255, 0]),
+    }
+    const screen = calculatePixelOrbitTrap(0.25, -0.5, 0, 0, step, 2, spec)
+    const complex = calculatePixelOrbitTrap(0.25, 0.5, 0, 0, step, 2, spec, 4, -1)
+    assert.equal(complex, screen, shape)
+  }
+})

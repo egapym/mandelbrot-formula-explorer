@@ -1,8 +1,14 @@
 import { compileIterationFunction, getParsedExpression } from '../customFunctionParser.mjs'
-import { jsExprToWGSL_safe } from '../wgslCompiler.mjs'
+import { CUSTOM_FUNCTION_WGSL_HELPERS, jsExprToWGSL_safe } from '../wgslCompiler.mjs'
 
 const assert = (condition, message) => { if (!condition) throw new Error(message) }
-const probes = [[0.3, -0.7, -0.4, 0.6], [-0.8, 0.2, 0.7, -0.3], [0, 0, 1, 2]]
+const probes = [
+  [0.3, -0.7, -0.4, 0.6],
+  [-0.8, 0.2, 0.7, -0.3],
+  [0, 0, 1, 2],
+  [8191.25, 0.125, -0.5, 0.75],
+  [-4095.625, -0.5, 0.5, 0.25],
+]
 // Independent Cartesian reference for c * exp(i * (real + i * imaginary)).
 function reference([zr, zi, cr, ci], real, imaginary, addSquare = false) {
   const scale = Math.exp(-imaginary)
@@ -43,17 +49,19 @@ export async function checkComplexRotateGpu(device) {
   try {
     for (const [expr, angle, addSquare] of cases) {
       const expression = jsExprToWGSL_safe(getParsedExpression(expr))
+      const bufferSize = probes.length * 2 * Float32Array.BYTES_PER_ELEMENT
       const module = device.createShaderModule({ code: `
+        ${CUSTOM_FUNCTION_WGSL_HELPERS}
         @group(0) @binding(0) var<storage, read_write> output: array<vec2<f32>>;
         @compute @workgroup_size(1) fn main(@builtin(global_invocation_id) id: vec3<u32>) {
-          let zs = array<vec2<f32>, 3>(${probes.map(p => `vec2<f32>(${p[0]}, ${p[1]})`).join(',')});
-          let cs = array<vec2<f32>, 3>(${probes.map(p => `vec2<f32>(${p[2]}, ${p[3]})`).join(',')});
+          let zs = array<vec2<f32>, ${probes.length}>(${probes.map(p => `vec2<f32>(${p[0]}, ${p[1]})`).join(',')});
+          let cs = array<vec2<f32>, ${probes.length}>(${probes.map(p => `vec2<f32>(${p[2]}, ${p[3]})`).join(',')});
           let z = zs[id.x]; let c = cs[id.x];
           output[id.x] = ${expression};
         }` })
       const pipeline = await device.createComputePipelineAsync({ layout: 'auto', compute: { module, entryPoint: 'main' } })
-      const output = device.createBuffer({ size: 24, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC })
-      const readback = device.createBuffer({ size: 24, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST })
+      const output = device.createBuffer({ size: bufferSize, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC })
+      const readback = device.createBuffer({ size: bufferSize, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST })
       try {
         const encoder = device.createCommandEncoder()
         const pass = encoder.beginComputePass()
@@ -61,7 +69,7 @@ export async function checkComplexRotateGpu(device) {
         pass.setBindGroup(0, device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: output } }] }))
         pass.dispatchWorkgroups(probes.length)
         pass.end()
-        encoder.copyBufferToBuffer(output, 0, readback, 0, 24)
+        encoder.copyBufferToBuffer(output, 0, readback, 0, bufferSize)
         device.queue.submit([encoder.finish()])
         await readback.mapAsync(GPUMapMode.READ)
         const values = new Float32Array(readback.getMappedRange())

@@ -32,7 +32,7 @@ try {
           runner.onProgress = () => {}
           device.pushErrorScope('validation')
           await runner.start({ width: 160, height: 90, samples: 32769, maxIter: 256,
-            gpu: true, sampleSeed: 0x1badb002, center: { x: preset.coordX || 0, y: preset.coordY || 0 }, zoom: 1,
+            gpu: true, sampleSeed: 0x1badb002, center: { x: preset.coordX ?? 0, y: -(preset.coordY ?? 0) }, zoom: 1,
             escapeRadius: 4, z0Real: preset.z0Real || 0, z0Imag: preset.z0Imag || 0,
             iterationFunction: preset.expr, fractalType: julia ? 'julia-custom' : (preset.fractalType || 'custom'),
             juliaRe: -0.7, juliaIm: 0.2, mode, buddhaBandMode: band, palette: getBuddhaPalette('Preset-05') })

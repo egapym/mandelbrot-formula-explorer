@@ -13,9 +13,22 @@ def renderer_at(revision):
     source = check_output(['git', 'show', f'{revision}:buddhabrotWebGPU.mjs'], cwd=root, text=True)
     return source.replace("from './", "from '../../../").replace("import('./", "import('../../../")
 
-# Final-image parity uses the version immediately before finite previews. It
-# already has the same orbit projection and palette semantics as the tests.
-(output / 'parity-reference.mjs').write_text(renderer_at('90748b1'))
+# 途中描画を追加する直前の版と最終画像を比較する。比較元にも現在の座標変換を適用する。
+parity_reference = renderer_at('90748b1')
+parity_reference = parity_reference.replace(
+    'vec2<f32>(u.samplingCenterX, u.samplingCenterY) + radius * vec2<f32>(cos(angle), sin(angle))',
+    'vec2<f32>(u.samplingCenterX + radius * cos(angle), u.samplingCenterY - radius * sin(angle))',
+)
+parity_reference = parity_reference.replace(
+    '(rpy - halfH) * invDenom_local + u.samplingCenterY',
+    'u.samplingCenterY - (rpy - halfH) * invDenom_local',
+)
+parity_reference = parity_reference.replace(
+    '((${displayCoordinates.imag}) - u.centerY)', '(u.centerY - (${displayCoordinates.imag}))',
+)
+parity_reference = parity_reference.replace('params.center?.y ?? 0.0', '0 - (params.center?.y ?? 0)')
+parity_reference = parity_reference.replace('samplingCenter?.y ?? 0.0', '0 - (samplingCenter?.y ?? 0)')
+(output / 'parity-reference.mjs').write_text(parity_reference)
 # Pin the measured baseline: the production renderer now uses general queues.
 base = renderer_at('4396f85')
 (output / 'before.mjs').write_text(base)

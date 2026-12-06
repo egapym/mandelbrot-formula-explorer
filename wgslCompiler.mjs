@@ -14,6 +14,36 @@ import { COMPLEX_FACTORIAL_WGSL } from './complexFactorial.mjs'
 export const SAFE_FUNCS = ['exp', 'sin', 'cos', 'log', 'sqrt', 'abs', 'atan2']
 
 export const CUSTOM_FUNCTION_WGSL_HELPERS = `
+// 回転の誤差を抑えるため、角度を [-π/4, π/4] に縮約して sin と cos を求める。
+fn rotationCosSin(angle: f32) -> vec2<f32> {
+  if (!(abs(angle) <= 8192.0)) {
+    return vec2<f32>(cos(angle), sin(angle));
+  }
+
+  let quadrant = round(angle * 0.6366197723675814);
+  // この範囲では π/2 の上位部分と象限番号の積を f32 で正確に表せる。
+  let residual = fma(-quadrant, 1.57080078125, angle);
+  let x = fma(quadrant, 0.000004454455103380768, residual);
+  let x2 = x * x;
+  // cos の x^8 項を縮約区間内で低次の係数に吸収し、両成分を同じ次数で評価する。
+  let t = vec2<f32>(x2);
+  let highest = vec2<f32>(-0.001365940589965225, -0.0001984126984127);
+  let middle = vec2<f32>(0.041661358292477885, 0.0083333333333333);
+  let lowest = vec2<f32>(-0.49999981808488453, -0.1666666666666667);
+  let base = fma(t, fma(t, fma(t, highest, middle), lowest), vec2<f32>(1.0)) * vec2<f32>(1.0, x);
+  // 象限ごとの成分交換と符号反転を分岐なしで行う。
+  let q = i32(quadrant);
+  let direction = select(base, base.yx * vec2<f32>(-1.0, 1.0), (q & 1) != 0);
+  return select(direction, -direction, (q & 2) != 0);
+}
+
+fn rotateByDirection(value: vec2<f32>, direction: vec2<f32>) -> vec2<f32> {
+  return vec2<f32>(
+    value.x * direction.x - value.y * direction.y,
+    value.x * direction.y + value.y * direction.x,
+  );
+}
+
 ${COMPLEX_FACTORIAL_WGSL}
 fn zetaComplexMul(a: vec2<f32>, b: vec2<f32>) -> vec2<f32> {
   return vec2<f32>(a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x);
@@ -422,20 +452,31 @@ function astToWGSL(node, tokensTable) {
     return null
   }
 
-  // 数字だけで構成された式なら JS の数値として試算する。
-  // 見た目は複雑でも実質 0 の式を検出し、不要な項を減らすために使う。
+  // 定数の成分を見つけ、反復中の計算から除く。
   function tryNumericValue(exprStr) {
-    if (!exprStr || typeof exprStr !== 'string') return { ok: false }
-    if (!/^[0-9eE.+\-\s()]+$/.test(exprStr))
-      // 数字、符号、空白、小数点、かっこ、指数表記だけを許可する
-      return { ok: false }
+    if (!exprStr || !/^[0-9eE.+\-*/(),\s]+$/.test(exprStr.replace(/\bmax\b/g, ''))) return { ok: false }
+    function evaluate(node) {
+      switch (node.type) {
+        case 'number': return Number(node.value)
+        case 'unary': return node.op === '-' ? -evaluate(node.arg) : NaN
+        case 'binary': {
+          const a = evaluate(node.left)
+          const b = evaluate(node.right)
+          switch (node.op) {
+            case '+': return a + b
+            case '-': return a - b
+            case '*': return a * b
+            case '/': return a / b
+            default: return NaN
+          }
+        }
+        case 'call': return node.name === 'max' ? Math.max(...node.args.map(evaluate)) : NaN
+        default: return NaN
+      }
+    }
     try {
-      // 余分な空白を除く
-      const s = exprStr.replace(/\s+/g, '')
-      // 識別子を含まない式だけを Function で評価する
-      const v = Function(`return (${s});`)()
-      if (typeof v === 'number' && Number.isFinite(v)) return { ok: true, value: v }
-      return { ok: false }
+      const value = evaluate(parseExprFromString(exprStr))
+      return Number.isFinite(value) ? { ok: true, value } : { ok: false }
     } catch (_e) {
       return { ok: false }
     }
@@ -530,6 +571,11 @@ function astToWGSL(node, tokensTable) {
       case 'complexAdd': {
         const a = argNodes[0]
         const b = argNodes[1]
+        if ((a.kind === 'vec2' && a.x === undefined) || (b.kind === 'vec2' && b.x === undefined)) {
+          const left = a.kind === 'vec2' ? a.expr : `vec2<f32>(${a.expr}, 0.0)`
+          const right = b.kind === 'vec2' ? b.expr : `vec2<f32>(${b.expr}, 0.0)`
+          return { expr: `vec2<f32>(${left} + ${right})`, kind: 'vec2' }
+        }
         return makeVec2FromChildren(
           { expr: `(${comp(a, 'x')}) + (${comp(b, 'x')})`, kind: 'scalar' },
           { expr: `(${comp(a, 'y')}) + (${comp(b, 'y')})`, kind: 'scalar' },
@@ -639,8 +685,9 @@ function astToWGSL(node, tokensTable) {
       }
       case 'complexAbs': {
         const a = argNodes[0]
-        const full = a.kind === 'vec2' ? a.expr : `vec2<f32>(${a.expr}, 0.0)`
-        return { expr: `length(${full})`, kind: 'scalar' }
+        const real = extractRealScalarFromTN(a)
+        if (real !== null) return { expr: `abs(${real})`, kind: 'scalar' }
+        return { expr: `length(${a.expr})`, kind: 'scalar' }
       }
       case 'complexArg': {
         const a = argNodes[0]
@@ -703,18 +750,33 @@ function astToWGSL(node, tokensTable) {
         )
       }
       case 'complexRotate': {
-        const a = argNodes[0]
-        const angle = scalarFromNode(argNodes[1])
-        const imaginaryAngle = comp(argNodes[1], 'y')
-        const cs = `cos(${angle})`
-        const sn = `sin(${angle})`
-        // rotate(a, angle) = a * exp(i * angle). Preserve the real-angle path.
-        const imaginaryValue = tryNumericValue(imaginaryAngle)
-        const scale = imaginaryValue.ok && imaginaryValue.value === 0 ? '' : ` * exp(-(${imaginaryAngle}))`
-        return makeVec2FromChildren(
-          { expr: `((${comp(a, 'x')}) * (${cs}) - (${comp(a, 'y')}) * (${sn}))${scale}`, kind: 'scalar' },
-          { expr: `((${comp(a, 'x')}) * (${sn}) + (${comp(a, 'y')}) * (${cs}))${scale}`, kind: 'scalar' },
-        )
+        const [value, angle] = argNodes
+        const vector = value.kind === 'vec2' ? value.expr : `vec2<f32>(${value.expr}, 0.0)`
+        const real = comp(angle, 'x')
+        const imaginary = comp(angle, 'y')
+        const fixedReal = tryNumericValue(real)
+        const fixedImaginary = tryNumericValue(imaginary)
+        let rotated = vector
+        if (fixedReal.ok) {
+          // 直角の回転は成分の交換と符号反転だけで表せる。
+          const quarterTurns = fixedReal.value / (Math.PI / 2)
+          if (Number.isInteger(quarterTurns) && Math.abs(quarterTurns) <= 5215) {
+            const quadrant = ((quarterTurns % 4) + 4) % 4
+            if (quadrant === 1) rotated = `(${vector}).yx * vec2<f32>(-1.0, 1.0)`
+            if (quadrant === 2) rotated = `-(${vector})`
+            if (quadrant === 3) rotated = `(${vector}).yx * vec2<f32>(1.0, -1.0)`
+          } else {
+            const cosine = Math.cos(fixedReal.value)
+            const sine = Math.sin(fixedReal.value)
+            rotated = `rotateByDirection(${vector}, vec2<f32>(${cosine}, ${sine}))`
+          }
+        } else {
+          rotated = `rotateByDirection(${vector}, rotationCosSin(${real}))`
+        }
+        if (!fixedImaginary.ok || fixedImaginary.value !== 0) {
+          rotated = `(${rotated}) * exp(-(${imaginary}))`
+        }
+        return { expr: `vec2<f32>(${rotated})`, kind: 'vec2' }
       }
       case 'complexFold': {
         const a = argNodes[0]
@@ -2070,6 +2132,9 @@ function validateVariables(expr) {
     'complexFract',
     'complexMod',
     'complexRotate',
+    'rotateByDirection',
+    'rotationCosSin',
+    'yx',
     'complexFold',
     'complexBoxFold',
     'complexRe',

@@ -1,0 +1,319 @@
+const QUADRATIC = 'z*z+c'
+const SEED = 0x1badb002
+const QUERY_CAPACITY = 2048
+
+export const renderCases = {
+  mandelbrot: { route: 'mandelbrot' },
+  julia: { type: 'julia' },
+  custom: { type: 'custom', expression: 'z*z + c + 0.1*sin(z)' },
+  'rotate-quarter': { type: 'custom', expression: 'rotate(z*z, -pi/2) + c', rotateView: true },
+  'rotate-variable': { type: 'custom', expression: 'rotate(z*z, Re(z)) + c', rotateView: true },
+  'orbit-trap': { route: 'trap', type: 'custom', expression: 'z*z + c + 0.1*sin(z)' },
+  buddhabrot: { route: 'buddha' },
+  'anti-buddhabrot': { route: 'buddha', mode: 'antibuddha' },
+  'julia-buddhabrot': { route: 'buddha', type: 'julia' },
+  'rotate-buddhabrot': { route: 'buddha', type: 'custom', expression: 'rotate(z*z, Re(z)) + c', rotateView: true },
+}
+
+function settingsFor(spec, cpu) {
+  const buddha = spec.route === 'buddha'
+  const standardSize = !cpu && (!spec.route || spec.route === 'mandelbrot')
+  const width = standardSize ? 960 : 640
+  const height = standardSize ? 540 : 360
+  return {
+    width,
+    height,
+    maxIter: standardSize ? 384 : 256,
+    center: spec.rotateView ? { x: 0, y: -0.5 } : { x: -0.5, y: 0 },
+    zoom: 1,
+    escapeRadius: 4,
+    fractalType: spec.type ?? 'mandelbrot',
+    iterationFunction: spec.expression ?? QUADRATIC,
+    z0Real: 0,
+    z0Imag: 0,
+    // リビジョン間で内部座標の規約が異なっても、同じ Julia 集合を描画する。
+    juliaRe: -0.7,
+    juliaIm: 0,
+    smooth: true,
+    supersampling: 0,
+    ...(spec.route === 'trap' ? { trapSpec: { mode: 'distance_closest', shape: 'ring', size: 0.5 } } : {}),
+    ...(buddha ? {
+      samples: 100_000, sampleSeed: SEED, mode: spec.mode ?? 'buddha', buddhaBandMode: 'perPoint',
+      paletteName: 'Preset-05', samplingRange: 'current',
+    } : {}),
+  }
+}
+
+async function createGpu(backend) {
+  const adapter = await navigator.gpu?.requestAdapter()
+  if (!adapter) throw new Error('WebGPU adapter unavailable for ' + backend)
+  const { vendor, architecture, isFallbackAdapter } = adapter.info
+  const swift = architecture.toLowerCase().includes('swiftshader')
+  if (backend === 'swift' && !swift) throw new Error('Expected SwiftShader, got ' + vendor + ' ' + architecture)
+  if (backend === 'native' && (swift || isFallbackAdapter)) {
+    throw new Error('Expected a hardware adapter, got ' + vendor + ' ' + architecture)
+  }
+  const timestamps = adapter.features.has('timestamp-query')
+  const device = await adapter.requestDevice({ requiredFeatures: timestamps ? ['timestamp-query'] : [] })
+  return { adapter: { vendor, architecture, isFallbackAdapter }, device, timestamps }
+}
+
+function createTimer(gpu) {
+  if (!gpu?.timestamps) {
+    return {
+      device: gpu?.device,
+      async measure(render) {
+        const start = performance.now()
+        await render()
+        return { wallMs: performance.now() - start, gpuMs: null }
+      },
+      close() {},
+    }
+  }
+  const { device } = gpu
+  const byteSize = QUERY_CAPACITY * BigUint64Array.BYTES_PER_ELEMENT
+  const querySet = device.createQuerySet({ type: 'timestamp', count: QUERY_CAPACITY })
+  const resolved = device.createBuffer({ size: byteSize, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC })
+  const staging = device.createBuffer({ size: byteSize, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ })
+  let count = 0
+
+  function getMethod(target, property) {
+    const value = Reflect.get(target, property, target)
+    return typeof value === 'function' ? value.bind(target) : value
+  }
+
+  const instrumented = new Proxy(device, {
+    get(target, property) {
+      if (property !== 'createCommandEncoder') return getMethod(target, property)
+      return (...args) => new Proxy(target.createCommandEncoder(...args), {
+        get(encoder, name) {
+          if (name !== 'beginComputePass') return getMethod(encoder, name)
+          return (descriptor = {}) => {
+            if (count + 2 > QUERY_CAPACITY) throw new Error('Too many compute passes for timestamp buffer')
+            const begin = count
+            count += 2
+            return encoder.beginComputePass({
+              ...descriptor,
+              timestampWrites: { querySet, beginningOfPassWriteIndex: begin, endOfPassWriteIndex: begin + 1 },
+            })
+          }
+        },
+      })
+    },
+  })
+
+  return {
+    device: instrumented,
+    async measure(render) {
+      count = 0
+      const start = performance.now()
+      await render()
+      const wallMs = performance.now() - start
+      if (count === 0) throw new Error('No WebGPU compute pass was submitted')
+
+      // タイムスタンプの読み戻しは測定対象の完了時間に含めない。
+      const size = count * BigUint64Array.BYTES_PER_ELEMENT
+      const encoder = device.createCommandEncoder()
+      encoder.resolveQuerySet(querySet, 0, count, resolved, 0)
+      encoder.copyBufferToBuffer(resolved, 0, staging, 0, size)
+      device.queue.submit([encoder.finish()])
+      await staging.mapAsync(GPUMapMode.READ, 0, size)
+      try {
+        const values = new BigUint64Array(staging.getMappedRange(0, size))
+        let nanoseconds = 0n
+        for (let i = 0; i < values.length; i += 2) nanoseconds += values[i + 1] - values[i]
+        return { wallMs, gpuMs: Number(nanoseconds) / 1e6 }
+      } finally {
+        staging.unmap()
+      }
+    },
+    close() {
+      querySet.destroy()
+      resolved.destroy()
+      staging.destroy()
+    },
+  }
+}
+
+async function createBuddhabrot(path, settings, device) {
+  const { getBuddhaPalette } = await import(path('buddhaPalettes.mjs'))
+  const palette = getBuddhaPalette(settings.paletteName)
+  if (!device) {
+    const worker = new Worker(path('buddhabrotWorker.mjs'), { type: 'module' })
+    let serial = 0
+    return {
+      render: () => new Promise((resolve, reject) => {
+        const jobId = 'benchmark-' + ++serial
+        let hasDensity = false
+        worker.onerror = (event) => reject(new Error(event.message))
+        worker.onmessage = ({ data }) => {
+          if (data.type === 'error' || (data.type === 'compile' && !data.ok)) {
+            reject(new Error(data.message ?? 'Buddhabrot worker failed to compile the formula'))
+            return
+          }
+          if (data.jobId !== jobId) return
+          if (data.type === 'chunk') hasDensity = true
+          if (data.type === 'done') {
+            if (hasDensity) resolve()
+            else reject(new Error('Buddhabrot worker completed without density'))
+          }
+        }
+        worker.postMessage({ ...settings, paletteStops: palette, renderDelay: 0, cmd: 'start', jobId })
+      }),
+      close: () => worker.terminate(),
+    }
+  }
+  const { BuddhabrotWebGPU } = await import(path('buddhabrotWebGPU.mjs'))
+  const renderer = new BuddhabrotWebGPU({ devicePromise: Promise.resolve(device) })
+  let completion
+  renderer.onComplete = (result) => { completion = result }
+  renderer.onProgress = () => {}
+  return {
+    async render() {
+      completion = undefined
+      await renderer.start({ ...settings, palette, gpu: true })
+      if (!completion || completion.error || renderer._cpuRunner) {
+        throw new Error(completion?.error ?? 'Buddhabrot did not complete on WebGPU')
+      }
+      if (!renderer.densityR?.length) throw new Error('Buddhabrot did not return a density buffer')
+    },
+    close() {
+      if (renderer.dispose) renderer.dispose()
+      else renderer.stop()
+    },
+  }
+}
+
+async function createRenderer(variant, spec, settings, device) {
+  const path = (name) => '/' + variant + '/' + name
+  if (spec.route === 'buddha') return createBuddhabrot(path, settings, device)
+
+  const fxp = await import(path('fxp.mjs'))
+  const { width, height, center, zoom } = settings
+  const halfWidth = 2 / zoom
+  const halfHeight = halfWidth * height / width
+  const framePoint = (x, y) => [fxp.fromNumber(x, 80), fxp.fromNumber(y, 80)]
+  const task = {
+    ...settings,
+    w: width, h: height, frameWidth: width, frameHeight: height,
+    xOffset: 0, yOffset: 0,
+    frameTopLeft: framePoint(center.x - halfWidth, center.y - halfHeight),
+    frameBottomRight: framePoint(center.x + halfWidth, center.y + halfHeight),
+    precision: 80, skipTopLeft: false,
+    finalOnly: true, resetCaches: false, paramHash: 'benchmark', readEscapeZ: false, z0: [0, 0],
+  }
+  if (!device) {
+    const ctx = { shouldStop: () => false }
+    const renderer = settings.fractalType === 'custom'
+      ? new (await import(path('mandelbrotCustom.mjs'))).MandelbrotCustom(ctx)
+      : new (await import(path('mandelbrotFloat.mjs'))).MandelbrotFloat(ctx)
+    return {
+      async render() {
+        const result = await renderer.process(task)
+        if (result?.values?.length !== width * height || (task.trapSpec && !result.otData)) {
+          throw new Error('CPU renderer did not return the requested frame')
+        }
+      },
+      close() {},
+    }
+  }
+
+  const options = { devicePromise: Promise.resolve(device) }
+  if (spec.route === 'trap') {
+    const { OrbitTrapWebGPU } = await import(path('orbitTrapBitmapWebGPU.mjs'))
+    const renderer = new OrbitTrapWebGPU(null, options)
+    return {
+      async render() {
+        if ((await renderer.render(task)).rgba?.length !== width * height * 4) {
+          throw new Error('Orbit Trap did not return the requested frame')
+        }
+      },
+      close() {
+        renderer._destroyOutputResources()
+        renderer._destroyBitmapBuffer()
+      },
+    }
+  }
+
+  const { WorkerContext } = await import(path('workerContext.mjs'))
+  const ctx = new WorkerContext()
+  if (spec.route === 'mandelbrot') {
+    const { MandelbrotWebGPU } = await import(path('mandelbrotWebGPU.mjs'))
+    let result
+    let serial = 0
+    const renderer = new MandelbrotWebGPU({
+      onGpuUpdate(answer) { if (answer.isFinished) result = answer },
+    }, ctx, (error) => { throw new Error(error) }, options)
+    return {
+      async render() {
+        result = undefined
+        const jobId = 'benchmark-' + ++serial
+        await renderer.process({ ...task, jobToken: jobId, jobId })
+        if (result?.error || result?.values?.length !== width * height) {
+          throw new Error(result?.error ?? 'Mandelbrot did not return the requested WebGPU frame')
+        }
+      },
+      close: () => renderer.mandelbrotPipeline.dispose(),
+    }
+  }
+
+  const { MandelbrotCustomWebGPU } = await import(path('mandelbrotCustomWebGPU.mjs'))
+  const renderer = new MandelbrotCustomWebGPU({ onGpuUpdate() {} }, ctx, null, options)
+  renderer.iterationFunction = settings.iterationFunction
+  return {
+    async render() {
+      const result = await renderer.calculate(width, height, task)
+      if (result?.error || result?.values?.length !== width * height || !renderer.pipeline.pipeline) {
+        throw new Error(result?.error ?? 'Custom renderer did not return the requested WebGPU frame')
+      }
+    },
+    close: () => renderer.pipeline.dispose(),
+  }
+}
+
+async function compareCase(name, config, timer) {
+  const spec = renderCases[name]
+  const settings = settingsFor(spec, config.backend === 'cpu')
+  const renderers = []
+  try {
+    for (const variant of ['before', 'after']) {
+      renderers.push(await createRenderer(variant, spec, settings, timer.device))
+    }
+    let first
+    const samples = []
+    const startWithAfter = Object.keys(renderCases).indexOf(name) % 2
+    for (let trial = 0; trial < config.warmup + config.rounds; trial++) {
+      const pair = {}
+      const firstIndex = (trial + startWithAfter) % 2
+      for (const index of [firstIndex, 1 - firstIndex]) {
+        pair[index === 0 ? 'before' : 'after'] = await timer.measure(renderers[index].render)
+      }
+      if (trial === 0) first = pair
+      if (trial >= config.warmup) samples.push(pair)
+    }
+    return { name, settings, first, samples }
+  } catch (error) {
+    throw new Error(name + ': ' + error.message, { cause: error })
+  } finally {
+    for (const renderer of renderers) renderer.close()
+  }
+}
+
+export async function runBenchmark(config) {
+  const gpu = config.backend === 'cpu' ? null : await createGpu(config.backend)
+  const timer = createTimer(gpu)
+  const results = []
+  gpu?.device.pushErrorScope('validation')
+  try {
+    for (const name of config.cases) {
+      console.log('benchmark-case', name)
+      results.push(await compareCase(name, config, timer))
+    }
+  } finally {
+    const validation = await gpu?.device.popErrorScope()
+    timer.close()
+    gpu?.device.destroy()
+    if (validation) throw new Error(validation.message)
+  }
+  return { backend: config.backend, adapter: gpu?.adapter ?? null, timestamps: Boolean(gpu?.timestamps), results }
+}

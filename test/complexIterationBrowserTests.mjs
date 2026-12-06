@@ -67,6 +67,9 @@ async function run() {
   device.pushErrorScope('validation')
   try {
     const expressions = [
+      '4+Im(c)',
+      '4+Im(z)',
+      '4+Im(z)+Re(zAt(0))+Re(zDelay(1))',
       'z+i',
       'c*i',
       'c+i',
@@ -87,6 +90,7 @@ async function run() {
         for (const escapeRadius of [0.25, 4, 8]) {
           for (const smooth of [false, true]) {
             for (const isJulia of [false, true]) {
+              const z0Imag = expr === '4+Im(z)' ? 0.5 : 0
               const task = {
                 w: 1,
                 h: 1,
@@ -101,9 +105,9 @@ async function run() {
                 supersampling: 0,
                 fractalType: isJulia ? 'julia-custom' : 'custom',
                 iterationFunction: expr,
-                z0: [0, 0],
+                z0: [0, z0Imag],
                 z0Real: 0,
-                z0Imag: 0,
+                z0Imag,
                 escapeRadius,
                 juliaRe: 0.25,
                 juliaIm: 0.5,
@@ -118,6 +122,12 @@ async function run() {
                 `CPU/GPU escape mismatch: ${expr}, N=${maxIter}, R=${escapeRadius}, smooth=${smooth}, Julia=${isJulia}`,
               )
               assert(actual.values[0] === 2 || actual.values[0] >= 4, `Invalid escaped marker: ${expr}`)
+              if (expr === '4+Im(c)' && maxIter > 0 && escapeRadius === 4) {
+                assert((actual.values[0] !== 2) === isJulia, 'Im(c) read the wrong side of the real axis')
+              }
+              if (expr === '4+Im(z)' && maxIter > 0 && escapeRadius === 4) {
+                assert((actual.values[0] !== 2) === !isJulia, 'Im(z) read the wrong side of the real axis')
+              }
               checks++
             }
           }
@@ -231,7 +241,7 @@ async function run() {
       )
       checks++
     }
-    const vertical = [18, 20, 22, 24].map((y) => y * 32 + 16)
+    const vertical = [8, 10, 12, 14].map((y) => y * 32 + 16)
     await density({ mode: 'buddha' }, vertical)
     await density({ mode: 'antibuddha' }, [])
     await density({ maxIter: 4, mode: 'buddha' }, [])
@@ -251,19 +261,19 @@ async function run() {
       )
       await density(
         { iterationFunction: '8e19+8e19*i', escapeRadius: 2e20, zoom: 1e-20, mode },
-        mode === 'antibuddha' ? [22 * 32 + 22] : [],
+        mode === 'antibuddha' ? [9 * 32 + 22] : [],
       )
     }
     await density(
       {
         iterationFunction: 'z+60000*i',
         escapeRadius: 200000,
-        center: { x: 0, y: 110000 },
+        center: { x: 0, y: -111000 },
         zoom: 0.00001,
         maxIter: 4,
         mode: 'buddha',
       },
-      [12, 16, 21].map((y) => y * 32 + 16),
+      [10, 15, 20].map((y) => y * 32 + 16),
     )
     for (const [iterationFunction, fixedSample, points] of [
       [
@@ -315,7 +325,7 @@ async function run() {
         ],
       ],
     ]) {
-      const indices = points.map(([x, y]) => Math.floor(y * 2 + 16) * 32 + Math.floor(x * 2 + 16)).sort((a, b) => a - b)
+      const indices = points.map(([x, y]) => Math.floor(16 - y * 2) * 32 + Math.floor(x * 2 + 16)).sort((a, b) => a - b)
       await density({ iterationFunction, fixedSample, mode: 'buddha' }, indices, fixedBuddha)
       await density({ iterationFunction, fixedSample, mode: 'antibuddha', maxIter: 2 }, indices, fixedBuddha)
     }

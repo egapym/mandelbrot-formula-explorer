@@ -130,9 +130,10 @@ function prepareTrap(spec) {
  * @param {Function} iterFn   - (zr, zi, cr, ci) => [zrNew, ziNew]
  * @param {number}   maxIter
  * @param {TrapSpec} trapSpec
+ * @param {number} imaginaryAxis - 軌道が画面座標なら 1、上向きの虚数軸なら -1
  * @returns {number}
  */
-export function calculatePixelOrbitTrap(cr, ci, z0r, z0i, iterFn, maxIter, trapSpec, escapeRadius = 4.0) {
+export function calculatePixelOrbitTrap(cr, ci, z0r, z0i, iterFn, maxIter, trapSpec, escapeRadius = 4.0, imaginaryAxis = 1) {
   const mode = trapSpec.mode
 
   // helper: UV を負の float にエンコード (BITMAP 用)
@@ -150,13 +151,16 @@ export function calculatePixelOrbitTrap(cr, ci, z0r, z0i, iterFn, maxIter, trapS
   // 形状・パラメータの読み出し
   const shape = trapSpec.shape
   const tx = trapSpec.tx ?? 0
-  const ty = trapSpec.ty ?? 0
+  const ty = (trapSpec.ty ?? 0) * imaginaryAxis
   const sz = trapSpec.size ?? 1 // 一般的に半径や半幅。LINE では半長さ。
   const threshold = trapSpec.threshold ?? Infinity
   const startIter = trapSpec.startIter ?? 0
   const bitmapW = trapSpec.bitmapWidth ?? 0
   const bitmapH = trapSpec.bitmapHeight ?? 0
   const { cosA, sinA, bitmapTrapWidth, bitmapTrapHeight } = prepareTrap(trapSpec)
+  // 設定された形状の軸を先にそろえ、軌道上の点はそのまま評価する。
+  const sinY = sinA * imaginaryAxis
+  const cosY = cosA * imaginaryAxis
 
   let zr = z0r
   let zi = z0i
@@ -204,8 +208,8 @@ export function calculatePixelOrbitTrap(cr, ci, z0r, z0i, iterFn, maxIter, trapS
     let bitmapSampleInBounds = false
     let bitmapSampleVisible = false
     if (shape === TRAP_SHAPE.BITMAP && bitmapTrapWidth > 0 && bitmapTrapHeight > 0) {
-      const bitmapX = dx * cosA + dy * sinA
-      const bitmapY = -dx * sinA + dy * cosA
+      const bitmapX = dx * cosA + dy * sinY
+      const bitmapY = -dx * sinA + dy * cosY
       u = bitmapX / bitmapTrapWidth + 0.5
       v = -(bitmapY / bitmapTrapHeight) + 0.5
     }
@@ -234,8 +238,8 @@ export function calculatePixelOrbitTrap(cr, ci, z0r, z0i, iterFn, maxIter, trapS
         // 回転座標系 (angle) で (px,py) を計算し、px は線方向、py は
         // 法線方向の座標。px を [-size,size] にクランプした点との距離を返す。
         // size=0 では点トラップと同等になる。
-        const px = dx * cosA + dy * sinA
-        const py = -dx * sinA + dy * cosA
+        const px = dx * cosA + dy * sinY
+        const py = -dx * sinA + dy * cosY
         let clamped = px
         if (sz !== 0) {
           clamped = Math.max(-sz, Math.min(sz, px))
@@ -249,8 +253,8 @@ export function calculatePixelOrbitTrap(cr, ci, z0r, z0i, iterFn, maxIter, trapS
       }
       case TRAP_SHAPE.PARABOLA: {
         // 放物線近似: angle 回転座標系での ly = lx^2 / sz
-        const lx = dx * cosA + dy * sinA
-        const ly = -dx * sinA + dy * cosA
+        const lx = dx * cosA + dy * sinY
+        const ly = -dx * sinA + dy * cosY
         d = Math.abs(ly - (lx * lx) / (sz !== 0 ? sz : 1.0))
         break
       }
@@ -261,8 +265,8 @@ export function calculatePixelOrbitTrap(cr, ci, z0r, z0i, iterFn, maxIter, trapS
           d = Math.sqrt(dx * dx + dy * dy)
           break
         }
-        let px = (dx * cosA + dy * sinA) / sz
-        let py = (-dx * sinA + dy * cosA) / sz
+        let px = (dx * cosA + dy * sinY) / sz
+        let py = (-dx * sinA + dy * cosY) / sz
         const k = Math.sqrt(3)
         px = Math.abs(px) - 1.0
         py = py + 1.0 / k
@@ -278,8 +282,8 @@ export function calculatePixelOrbitTrap(cr, ci, z0r, z0i, iterFn, maxIter, trapS
       }
       case TRAP_SHAPE.SQUARE: {
         // 正方形のSDF: 半幅 sz, 回転 angle
-        const qx = Math.abs(dx * cosA + dy * sinA) - sz
-        const qy = Math.abs(-dx * sinA + dy * cosA) - sz
+        const qx = Math.abs(dx * cosA + dy * sinY) - sz
+        const qy = Math.abs(-dx * sinA + dy * cosY) - sz
         d = Math.sqrt(Math.max(qx, 0) ** 2 + Math.max(qy, 0) ** 2) + Math.min(Math.max(qx, qy), 0)
         d = Math.abs(d)
         break

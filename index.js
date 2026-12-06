@@ -3146,14 +3146,15 @@ function getBuddhaSamplingRange(renderer, kind) {
   if (DOM.buddha.samplingRange?.value !== 'initial') {
     return { samplingCenter: undefined, samplingZoom: undefined, samplingRadius: undefined }
   }
-  // Initial View follows the formula, independently of display navigation.
-  return getInitialBuddhabrotSamplingRange({
+  // Initial View は式から求めた取得領域を画面座標へ変換して使う。
+  const range = getInitialBuddhabrotSamplingRange({
     iterationFunction: renderer.iterationFunction || 'z*z + c',
     fractalType: kind === 'julia' ? 'julia-custom' : renderer.fractalType,
     z0Real: Number(document.getElementById('z0-real')?.value || 0),
     z0Imag: Number(document.getElementById('z0-imag')?.value || 0),
     escapeRadius: renderer.escapeRadius ?? 4,
   })
+  return { ...range, samplingCenter: { x: range.samplingCenter.x, y: 0 - range.samplingCenter.y } }
 }
 
 function applyFixedBuddhaSamples(params, kind, baseline = params) {
@@ -3470,7 +3471,7 @@ function buildPaletteFromId(id) {
 function getCurrentJuliaCFromMain() {
   return {
     re: fractal.center[0].toNumber ? fractal.center[0].toNumber() : 0,
-    im: fractal.center[1].toNumber ? fractal.center[1].toNumber() : 0,
+    im: 0 - fractal.center[1].toNumber(),
   }
 }
 
@@ -7112,7 +7113,7 @@ function _getIterFn() {
   }
 }
 
-/** z0 入力欄から [z0Real, z0Imag] を返す。 */
+/** z0 入力欄の実部・虚部を返す。 */
 function _getZ0Inputs() {
   return [
     parseFloat(document.getElementById('z0-real')?.value) || 0,
@@ -7215,7 +7216,7 @@ function _computeOrbitHighPrec(cReFxp, cImFxp, bailout = _getOrbitBailout()) {
   const prec = fractal.precision
   const bigScale = BigInt(prec)
   const re = cReFxp.withScale(prec).bigInt
-  const im = cImFxp.withScale(prec).bigInt
+  const im = -cImFxp.withScale(prec).bigInt
   // mandelbrot_high_precision は z=0 から z=z^2+c を反復し、[itersMarker, zq, seq] を返す
   // seq は z1 以降の [[z_real, z_imag, zq], ...] で、z0=[0,0] は暗黙扱い
   // iterMarker=2 は max_iter 到達、そうでなければ脱出
@@ -7383,11 +7384,11 @@ function clearOrbitCanvas() {
  * 表示のパンやズーム後に、固定した軌道を置き直すときに使う。
  *
  * @param cReal   c の実部（Float64。周期検出と相対位置の基準に使う）
- * @param cImag   c の虚部（Float64）
+ * @param cImag   c の画面座標での虚部（Float64、下が正）
  * @param refPixX 任意: fractal キャンバスの物理ピクセル X（ホバー十字用）
  * @param refPixY 任意: fractal キャンバスの物理ピクセル Y
  * @param cReFxp  任意: FxP 実部。どのズームでも高精度な軌道と十字を描ける
- * @param cImFxp  任意: FxP 虚部
+ * @param cImFxp  任意: 画面座標での FxP 虚部
  */
 function drawOrbitOnCanvasAtComplex(cReal, cImag, refPixX = null, refPixY = null, cReFxp = null, cImFxp = null) {
   const orbitCanvas = document.getElementById('orbit-canvas')
@@ -7434,9 +7435,10 @@ function drawOrbitOnCanvasAtComplex(cReal, cImag, refPixX = null, refPixY = null
 
   // 軌道点 (re, im) をカーソル基準のキャンバス座標へ変換する。
   // (r - cReal) を使うことで、近い値どうしの Float64 桁落ちを抑える。
+  const cIm = 0 - cImag
   const complexToOrbit = (r, i) => [
     baseCssX + (((r - cReal) * scale) / fw) * ow,
-    baseCssY + (((i - cImag) * scale) / fh) * oh,
+    baseCssY + (((cIm - i) * scale) / fh) * oh,
   ]
 
   // 標準 Mandelbrot かつ z0=[0,0] なら BigInt 経路で軌道を計算する。
@@ -7454,7 +7456,7 @@ function drawOrbitOnCanvasAtComplex(cReal, cImag, refPixX = null, refPixY = null
         z0Real,
         z0Imag,
         cReal,
-        cImag,
+        cIm,
         iterFn,
         complexToOrbit,
         fractal.max_iter,
@@ -7467,7 +7469,7 @@ function drawOrbitOnCanvasAtComplex(cReal, cImag, refPixX = null, refPixY = null
       z0Real,
       z0Imag,
       cReal,
-      cImag,
+      cIm,
       iterFn,
       complexToOrbit,
       fractal.max_iter,
@@ -7543,7 +7545,7 @@ function clearJuliaOrbitCanvas() {
  * Julia 表示をパンやズームしたあと、固定軌道を置き直すときに使う。
  *
  * @param z0Real    初期 z0 点の実部（Float64）
- * @param z0Imag    初期 z0 点の虚部（Float64）
+ * @param z0Imag    初期 z0 点の画面座標での虚部（Float64、下が正）
  * @param refPixX   任意: z0Real に対応する Julia キャンバスの物理ピクセル X
  * @param refPixY   任意: z0Imag に対応する Julia キャンバスの物理ピクセル Y
  */
@@ -7572,13 +7574,14 @@ function drawOrbitOnJuliaCanvasAtComplex(z0Real, z0Imag, refPixX = null, refPixY
   const jCenterY = renderer.center[1].toNumber ? renderer.center[1].toNumber() : 0
   const cReal = renderer.juliaCRe
   const cImag = renderer.juliaCIm
+  const z0Im = 0 - z0Imag
 
   const baseCssX = refPixX !== null ? (refPixX * ow) / jW : (((z0Real - jCenterX) * scale + jW / 2) / jW) * ow
   const baseCssY = refPixY !== null ? (refPixY * oh) / jH : (((z0Imag - jCenterY) * scale + jH / 2) / jH) * oh
 
   const complexToOrbit = (r, i) => [
     baseCssX + (((r - z0Real) * scale) / jW) * ow,
-    baseCssY + (((i - z0Imag) * scale) / jH) * oh,
+    baseCssY + (((z0Im - i) * scale) / jH) * oh,
   ]
 
   const iterFn = _getIterFn()
@@ -7586,7 +7589,7 @@ function drawOrbitOnJuliaCanvasAtComplex(z0Real, z0Imag, refPixX = null, refPixY
   const bailout = _getOrbitBailout(renderer)
   const { orbit, escaped } = _computeOrbitPoints(
     z0Real,
-    z0Imag,
+    z0Im,
     cReal,
     cImag,
     iterFn,
@@ -7958,7 +7961,7 @@ function computeDetailInfoForCoordinate(reFxp, imFxp, isJulia) {
     if (isJuliaCanvasInteractionBlockedByBuddhabrot()) return null
     if (!juliaState.active || !juliaState.renderer) return null
     const re = reFxp.toNumber ? reFxp.toNumber() : 0
-    const im = imFxp.toNumber ? imFxp.toNumber() : 0
+    const im = imFxp.toNumber ? 0 - imFxp.toNumber() : 0
     const cReal = juliaState.renderer.juliaCRe
     const cImag = juliaState.renderer.juliaCIm
     const iterFn = _getIterFn()
@@ -7970,7 +7973,7 @@ function computeDetailInfoForCoordinate(reFxp, imFxp, isJulia) {
     return { re, im, reFxp, imFxp, iter, zFinal }
   } else {
     const re = reFxp.toNumber ? reFxp.toNumber() : 0
-    const im = imFxp.toNumber ? imFxp.toNumber() : 0
+    const im = imFxp.toNumber ? 0 - imFxp.toNumber() : 0
     // z0 入力は軌道描画と同じ方法で読む（ユーザーが編集可能な値）
     const [z0Real, z0Imag] = _getZ0Inputs()
     const cReal = re
@@ -9490,12 +9493,8 @@ function initListeners() {
           console.warn('Could not apply preset z0 to fractal', e)
         }
 
-        const coordXInput = document.getElementById('coordX')
-        const coordYInput = document.getElementById('coordY')
-        coordXInput.value = String(preset.coordX) || '0'
-        // UI 表示は「上=正の虚数」規則のため符号を反転して表示する
-        coordYInput.value = String(-(preset.coordY || 0))
-        fractal.setCenter([fxp.fromNumber(preset.coordX || 0), fxp.fromNumber(preset.coordY || 0)])
+        // プリセットの虚部は上が正なので、内部座標に変換するときに符号を反転する。
+        fractal.setCenter([fxp.fromNumber(preset.coordX ?? 0), fxp.fromNumber(-(preset.coordY ?? 0))])
       }
     }
 
@@ -10416,8 +10415,8 @@ function reset() {
     DOM.z0Real.value = String(initialZ0Real)
     DOM.z0Imag.value = String(initialZ0Imag)
     fractal.setZoom(getInitialFractalZoom(fractal.precision))
-    fractal.setCenter([fxp.fromNumber(selectedPreset?.coordX || 0),
-      fxp.fromNumber(selectedPreset?.coordY || 0)])
+    fractal.setCenter([fxp.fromNumber(selectedPreset?.coordX ?? 0),
+      fxp.fromNumber(-(selectedPreset?.coordY ?? 0))])
     paletteComponent.setPalette(palette.getPalette('mandelbrot'))
     paletteComponent.setDensity(1)
     paletteComponent.setRotate(0)
@@ -10468,28 +10467,11 @@ function resetPosition() {
   fractal.setZoom(getInitialFractalZoom(fractal.precision))
 
   // 現在のフラクタル種別に応じた初期中心座標を求める
-  let resetCenterX = 0
-  let resetCenterY = 0
   const fractalTypeSelect = document.getElementById('fractalType')
   const val = fractalTypeSelect?.value || ''
   const presetIndex = parseInt(val.split(':')[1], 10)
-  const p = functionPresets[presetIndex]
-  if (p) {
-    resetCenterX = p.coordX || 0
-    resetCenterY = p.coordY || 0
-  }
-
-  // 座標入力欄を初期値に更新する
-  const coordXEl = document.getElementById('coordX')
-  const coordYEl = document.getElementById('coordY')
-  const coordZoomEl = document.getElementById('coordZoom')
-  if (coordXEl) coordXEl.value = String(resetCenterX)
-  // UI 表示は「上=正の虚数」規則のため符号を反転して表示する
-  if (coordYEl) coordYEl.value = String(-resetCenterY)
-  if (coordZoomEl) coordZoomEl.value = formatZoomValueForInput(getInitialFractalZoom(fractal.precision))
-
-  // 新しい中心座標を反映する
-  fractal.setCenter([fxp.fromNumber(resetCenterX), fxp.fromNumber(resetCenterY)])
+  const preset = functionPresets[presetIndex]
+  fractal.setCenter([fxp.fromNumber(preset?.coordX ?? 0), fxp.fromNumber(-(preset?.coordY ?? 0))])
 
   // 保存済み画像は現在の状態と合わないため破棄する
   savedFractalImageData = null

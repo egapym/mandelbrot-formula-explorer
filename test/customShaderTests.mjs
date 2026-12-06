@@ -18,6 +18,8 @@ export async function checkCustomShaderParity(device) {
       .replace('iter = i32(floor(f32(iter) + 1.0 - nu));',
         'iter = max(0, i32(floor(f32(iter) + 1.0 - nu)));')
       .replaceAll('u32(iter + 4)', 'u32(max(0, iter) + 4)')
+      .replace('(z.y >= 0.0)', '((0.0 - z.y) >= 0.0)')
+      .replaceAll('signVal, z.x, z.y)', 'signVal, z.x, 0.0 - z.y)')
   }
   const optimized = create()
   const expressions = [

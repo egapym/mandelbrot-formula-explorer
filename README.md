@@ -311,6 +311,41 @@ passes keep their accumulated results. Resizing replaces only affected buffers.
 
 ## Testing
 
+For changes that affect rendering performance, compare the current working tree
+with the pre-change renderer using Chrome and Node.js 22 or later. The command
+uses a temporary browser profile and leaves the Git working tree and index in place.
+
+```sh
+node test/renderPerformanceBenchmark.mjs --baseline HEAD --backend all
+node test/renderPerformanceBenchmark.mjs --baseline HEAD^ --backend native --cases mandelbrot,buddhabrot,anti-buddhabrot
+```
+
+When the pre-change code already has uncommitted edits, save its rendering
+modules before making the change and compare with that snapshot afterward.
+
+```sh
+benchmark_dir=$(mktemp -d)
+node test/renderPerformanceBenchmark.mjs --save-baseline "$benchmark_dir/before"
+# Edit the renderer.
+node test/renderPerformanceBenchmark.mjs --baseline-snapshot "$benchmark_dir/before" --backend all
+```
+
+`--backend all` runs CPU, hardware WebGPU, and SwiftShader in sequence. Use
+`--list` to discover cases and `--help` for the options. Set `CHROME_BIN` when
+the executable is outside the usual Chrome or Chromium installation locations.
+The browser and adapter type are verified before reporting each GPU run.
+
+The cases cover standard Mandelbrot, Julia, custom formulas, fixed and variable
+rotation, Orbit Trap, Buddhabrot, and Anti-Buddhabrot. Each case uses matching
+coordinates, resolution, iteration count, and, for Buddhabrot, a fixed sample
+count and seed. The benchmark alternates run order, discards two warmup pairs,
+and reports the median completion and GPU compute times over seven measured
+pairs. Percentages are the median of the paired time ratios. GPU compute time
+is reported when the adapter supports timestamps. CPU Buddhabrot uses one
+browser Worker. Completion timings cover renderer output, and exclude canvas
+compositing. Use `--json` for raw samples, first-render timings, case settings,
+and browser information.
+
 CPU rendering regressions: `node --test test/cpuRenderingTests.mjs`.
 Initial View domain and Fixed Samples regressions: `node test/buddhabrotSamplingTests.mjs`.
 Open `test/buddhabrotAdaptiveSamplingBrowserTests.html` to verify on CPU Workers and

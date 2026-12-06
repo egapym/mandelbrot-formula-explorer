@@ -232,8 +232,10 @@ export class OrbitTrapWebGPU {
   _buildSpec(task, trapSpec) {
     const data = this.specArrayBuffer
     const view = this.specDataView
-    const frameTopLeft = task.frameTopLeft.map((v) => v.toNumber())
-    const frameBottomRight = task.frameBottomRight.map((v) => v.toNumber())
+    const [left, screenTop] = task.frameTopLeft
+    const [right, screenBottom] = task.frameBottomRight
+    const frameTopLeft = [left.toNumber(), 0 - screenTop.toNumber()]
+    const frameBottomRight = [right.toNumber(), 0 - screenBottom.toNumber()]
     const cWidth = frameBottomRight[0] - frameTopLeft[0]
     const cHeight = frameBottomRight[1] - frameTopLeft[1]
     const ddr = cWidth / task.frameWidth
@@ -294,7 +296,7 @@ export class OrbitTrapWebGPU {
     view.setFloat32(offset, trapEscapeBailout, true)
     view.setFloat32(offset + 4, valueBailout, true)
     view.setFloat32(offset + 8, trapSpec.tx ?? 0, true)
-    view.setFloat32(offset + 12, trapSpec.ty ?? 0, true)
+    view.setFloat32(offset + 12, 0 - (trapSpec.ty ?? 0), true)
     offset += 16
 
     view.setFloat32(offset, trapSpec.size ?? 1, true)
@@ -751,6 +753,8 @@ fn computeTrapValue(zInit: vec2<f32>, c: vec2<f32>) -> f32 {
     cosA = cos(spec.trap1.y);
     sinA = sin(spec.trap1.y);
   }
+  let sinY = -sinA;
+  let cosY = -cosA;
   var bitmapTrapWidth = abs(spec.trap1.x);
   var bitmapTrapHeight = bitmapTrapWidth;
   if (shapeId == 7u && spec.bitmap.x > 0u && spec.bitmap.y > 0u && bitmapTrapWidth > 0.0) {
@@ -812,21 +816,21 @@ fn computeTrapValue(zInit: vec2<f32>, c: vec2<f32>) -> f32 {
     } else if (shapeId == 2u) {
       d = sqrt(dx * dx + dy * dy);
     } else if (shapeId == 3u) {
-      let px = dx * cosA + dy * sinA;
-      let py = -dx * sinA + dy * cosA;
+      let px = dx * cosA + dy * sinY;
+      let py = -dx * sinA + dy * cosY;
       let clamped = select(0.0, clamp(px, -trapSize, trapSize), trapSize != 0.0);
       let dx2 = px - clamped;
       d = sqrt(dx2 * dx2 + py * py);
     } else if (shapeId == 4u) {
-      let lx = dx * cosA + dy * sinA;
-      let ly = -dx * sinA + dy * cosA;
+      let lx = dx * cosA + dy * sinY;
+      let ly = -dx * sinA + dy * cosY;
       d = abs(ly - (lx * lx) / trapSizeOrOne);
     } else if (shapeId == 5u) {
       if (trapSize == 0.0) {
         d = sqrt(dx * dx + dy * dy);
       } else {
-        var px = (dx * cosA + dy * sinA) / trapSize;
-        var py = (-dx * sinA + dy * cosA) / trapSize;
+        var px = (dx * cosA + dy * sinY) / trapSize;
+        var py = (-dx * sinA + dy * cosY) / trapSize;
         let k = sqrt(3.0);
         px = abs(px) - 1.0;
         py = py + 1.0 / k;
@@ -839,13 +843,13 @@ fn computeTrapValue(zInit: vec2<f32>, c: vec2<f32>) -> f32 {
         d = abs(sqrt(px * px + py * py) * sign(py) * trapSize);
       }
     } else if (shapeId == 6u) {
-      let qx = abs(dx * cosA + dy * sinA) - trapSize;
-      let qy = abs(-dx * sinA + dy * cosA) - trapSize;
+      let qx = abs(dx * cosA + dy * sinY) - trapSize;
+      let qy = abs(-dx * sinA + dy * cosY) - trapSize;
       d = sqrt(max(qx, 0.0) * max(qx, 0.0) + max(qy, 0.0) * max(qy, 0.0)) + min(max(qx, qy), 0.0);
       d = abs(d);
     } else if (shapeId == 7u && spec.bitmap.x > 0u && spec.bitmap.y > 0u && bitmapTrapWidth > 0.0 && bitmapTrapHeight > 0.0) {
-      let bitmapX = dx * cosA + dy * sinA;
-      let bitmapY = -dx * sinA + dy * cosA;
+      let bitmapX = dx * cosA + dy * sinY;
+      let bitmapY = -dx * sinA + dy * cosY;
       u = bitmapX * bitmapInvTrapWidth + 0.5;
       v = -(bitmapY * bitmapInvTrapHeight) + 0.5;
 
@@ -948,6 +952,8 @@ fn computeTrapValueMandelbrotDs(zInit: Ds2, c: Ds2) -> f32 {
     cosA = cos(spec.trap1.y);
     sinA = sin(spec.trap1.y);
   }
+  let sinY = -sinA;
+  let cosY = -cosA;
   var bitmapTrapWidth = abs(spec.trap1.x);
   var bitmapTrapHeight = bitmapTrapWidth;
   if (shapeId == 7u && spec.bitmap.x > 0u && spec.bitmap.y > 0u && bitmapTrapWidth > 0.0) {
@@ -1010,21 +1016,21 @@ fn computeTrapValueMandelbrotDs(zInit: Ds2, c: Ds2) -> f32 {
     } else if (shapeId == 2u) {
       d = sqrt(dx * dx + dy * dy);
     } else if (shapeId == 3u) {
-      let px = dx * cosA + dy * sinA;
-      let py = -dx * sinA + dy * cosA;
+      let px = dx * cosA + dy * sinY;
+      let py = -dx * sinA + dy * cosY;
       let clamped = select(0.0, clamp(px, -trapSize, trapSize), trapSize != 0.0);
       let dx2 = px - clamped;
       d = sqrt(dx2 * dx2 + py * py);
     } else if (shapeId == 4u) {
-      let lx = dx * cosA + dy * sinA;
-      let ly = -dx * sinA + dy * cosA;
+      let lx = dx * cosA + dy * sinY;
+      let ly = -dx * sinA + dy * cosY;
       d = abs(ly - (lx * lx) / trapSizeOrOne);
     } else if (shapeId == 5u) {
       if (trapSize == 0.0) {
         d = sqrt(dx * dx + dy * dy);
       } else {
-        var px = (dx * cosA + dy * sinA) / trapSize;
-        var py = (-dx * sinA + dy * cosA) / trapSize;
+        var px = (dx * cosA + dy * sinY) / trapSize;
+        var py = (-dx * sinA + dy * cosY) / trapSize;
         let k = sqrt(3.0);
         px = abs(px) - 1.0;
         py = py + 1.0 / k;
@@ -1037,13 +1043,13 @@ fn computeTrapValueMandelbrotDs(zInit: Ds2, c: Ds2) -> f32 {
         d = abs(sqrt(px * px + py * py) * sign(py) * trapSize);
       }
     } else if (shapeId == 6u) {
-      let qx = abs(dx * cosA + dy * sinA) - trapSize;
-      let qy = abs(-dx * sinA + dy * cosA) - trapSize;
+      let qx = abs(dx * cosA + dy * sinY) - trapSize;
+      let qy = abs(-dx * sinA + dy * cosY) - trapSize;
       d = sqrt(max(qx, 0.0) * max(qx, 0.0) + max(qy, 0.0) * max(qy, 0.0)) + min(max(qx, qy), 0.0);
       d = abs(d);
     } else if (shapeId == 7u && spec.bitmap.x > 0u && spec.bitmap.y > 0u && bitmapTrapWidth > 0.0 && bitmapTrapHeight > 0.0) {
-      let bitmapX = dx * cosA + dy * sinA;
-      let bitmapY = -dx * sinA + dy * cosA;
+      let bitmapX = dx * cosA + dy * sinY;
+      let bitmapY = -dx * sinA + dy * cosY;
       u = bitmapX * bitmapInvTrapWidth + 0.5;
       v = -(bitmapY * bitmapInvTrapHeight) + 0.5;
 

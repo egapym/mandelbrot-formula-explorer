@@ -17,7 +17,7 @@ function observe(workerSource) {
   const instrumented = workerSource.replace(
     /local([RGB])\[idx\] \+= ([^\n]+)/g,
     (_, channel, value) => `local${channel}[idx] += recordContribution('${channel}', idx, ${value})`,
-  ).replace(/(    const sampleIm = [^\n]+)/, '$1\n    recordSample(sampleRe, sampleIm)')
+  ).replace(/(    const sampleIm = [^\n]+)/, '$1\n    recordSample(sampleRe, 0 - sampleIm)')
   return workerSource.includes('function* drawTrajectory')
     ? instrumented.replace('    const sampleRe =', '    const observedSampleId = nextSample - 1\n    const sampleRe =')
       .replace('      const pr = points[k * 2]', '      recordStep(observedSampleId, k)\n      const pr = points[k * 2]')
