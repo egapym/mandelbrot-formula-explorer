@@ -153,6 +153,8 @@ const patternMap = new Map([
   ['(|re(z)|+i*|im(z)|)^2+c', 'burning_ship'],
   ['fold(z)^2+c', 'burning_ship'],
   ['fold(z)*fold(z)+c', 'burning_ship'],
+  ['(|re(z)|-i*|im(z)|)^2+c', 'burning_ship_conjugate'],
+  ['conj(fold(z))^2+c', 'burning_ship_conjugate'],
   ['sin(z)+c', 'sin'],
   ['cos(z)+c', 'cos'],
   ['exp(z)+c', 'exp'],
@@ -419,6 +421,8 @@ export function getParsedExpression(functionStr) {
         return '[zReal*zReal - zImag*zImag + cReal, 2*zReal*zImag + cImag]'
       case 'burning_ship':
         return '[abs(zReal)*abs(zReal) - abs(zImag)*abs(zImag) + cReal, 2*abs(zReal)*abs(zImag) + cImag]'
+      case 'burning_ship_conjugate':
+        return '[abs(zReal)*abs(zReal) - abs(zImag)*abs(zImag) + cReal, cImag - 2*abs(zReal)*abs(zImag)]'
       case 'sin':
         return '[Math.sin(zReal) * Math.cosh(zImag) + cReal, Math.cos(zReal) * Math.sinh(zImag) + cImag]'
       case 'cos':
@@ -1174,8 +1178,10 @@ function matchAndCompilePattern(normalized) {
       })()
 
     case 'burning_ship':
+    case 'burning_ship_conjugate':
       return (() => {
         const _p = [new Float64Array(2), new Float64Array(2)]
+        const imagFactor = patternType === 'burning_ship_conjugate' ? -2 : 2
         let _pi = 0
         return (zReal, zImag, cReal, cImag) => {
           const ar = Math.abs(zReal)
@@ -1183,7 +1189,7 @@ function matchAndCompilePattern(normalized) {
           _pi = (_pi + 1) % _p.length
           const out = _p[_pi]
           out[0] = ar * ar - ai * ai + cReal
-          out[1] = 2 * ar * ai + cImag
+          out[1] = imagFactor * ar * ai + cImag
           return out
         }
       })()

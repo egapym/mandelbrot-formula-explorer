@@ -1,5 +1,6 @@
 import { checkComplexRotateCpu, checkComplexRotateGpu } from './complexRotateTests.mjs'
 import { BuddhabrotWebGPU } from '../buddhabrotWebGPU.mjs'
+import { functionPresets } from '../functionPresets.mjs'
 import * as fxp from '../fxp.mjs'
 import { MandelbrotCustom } from '../mandelbrotCustom.mjs'
 import { MandelbrotCustomWebGPU } from '../mandelbrotCustomWebGPU.mjs'
@@ -66,6 +67,25 @@ async function run() {
   let checks = 0
   device.pushErrorScope('validation')
   try {
+    // 左右対称な Mandelbrot では上下反転を見落とすため、Burning Ship の非対称点を使う。
+    const ship = functionPresets.find((preset) => preset.label === 'Burning Ship')
+    const shipTask = {
+      w: 1, h: 2, frameWidth: 1, frameHeight: 2, xOffset: 0, yOffset: 0,
+      frameTopLeft: [fxp.fromNumber(-1), fxp.fromNumber(-0.5)],
+      frameBottomRight: [fxp.fromNumber(-1), fxp.fromNumber(1.5)],
+      maxIter: 128, escapeRadius: 4, smooth: false, supersampling: 0,
+      fractalType: 'custom', iterationFunction: ship.expr, z0: [0, 0],
+      trapSpec: { mode: 'distance_closest', shape: 'ring', size: 0.5 },
+    }
+    gpu.iterationFunction = ship.expr
+    const shipCpu = await new MandelbrotCustom(context).process(shipTask)
+    const shipGpu = await gpu.calculate(1, 2, shipTask)
+    const shipTrap = await trap.render(shipTask)
+    for (const [upper, lower] of [shipCpu.values, shipGpu.values, [shipTrap.rgba[0], shipTrap.rgba[4]]]) {
+      assert(upper === 2 && lower >= 4, 'Burning Ship: -1 + 0.5i must be inside and -1 - 0.5i outside')
+      checks++
+    }
+
     const expressions = [
       '4+Im(c)',
       '4+Im(z)',

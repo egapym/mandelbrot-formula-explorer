@@ -5,6 +5,7 @@ const QUERY_CAPACITY = 2048
 export const renderCases = {
   mandelbrot: { route: 'mandelbrot' },
   julia: { type: 'julia' },
+  'burning-ship': { type: 'custom', expression: '(|Re(z)| - i*|Im(z)|)^2 + c' },
   custom: { type: 'custom', expression: 'z*z + c + 0.1*sin(z)' },
   'rotate-quarter': { type: 'custom', expression: 'rotate(z*z, -pi/2) + c', rotateView: true },
   'rotate-variable': { type: 'custom', expression: 'rotate(z*z, Re(z)) + c', rotateView: true },

@@ -6,6 +6,7 @@ import { getBuddhabrotProjection } from '../buddhabrotProjection.mjs'
 import { mixBuddhabrotSampleWord } from '../buddhabrotSampling.mjs'
 import { DEFAULT_RENDER_POINT_BATCH_SIZE, normalizeRenderPointBatchSize } from '../buddhabrotRenderConfig.mjs'
 import { compileIterationFunction } from '../customFunctionParser.mjs'
+import { functionPresets } from '../functionPresets.mjs'
 import * as fxp from '../fxp.mjs'
 import { MandelbrotCustom } from '../mandelbrotCustom.mjs'
 
@@ -76,6 +77,32 @@ test('iteration reads z, c and their history on the same imaginary axis', () => 
   assert.deepEqual(first, [0, 1])
   assert.deepEqual(iterate(...first, 0, 0.5, 1, history), [0, 2])
   assert.deepEqual(history.z, [[0, 0.25], [0, 1]])
+})
+
+test('asymmetric presets retain their visible orientation from the former coordinate system', () => {
+  const previous = [
+    ['Burning Ship', '(|Re(z)| + i*|Im(z)|)^2 + c'],
+    ['argument drift', 'z*z + 0.1*arg(z+c) + c'],
+    ['z^2 rotated 90°', 'rotate(z*z, pi/2) + c'],
+    ['fold mirror', 'fold(z)^2 + c'],
+    ['fract tiling', 'fract(z*z) + c'],
+    ['Nebula Dragon', 'rotate(c,n)*(z+1/z)'],
+  ]
+  const probes = [
+    [0.3, 0.4, -0.9, 0.22],
+    [0.31, -0.33, 0.2, 0.7],
+    [-0.81, 0.21, 0.4, -0.41],
+    [-0.15, 0, -0.7, 0],
+  ]
+  for (const [label, oldExpression] of previous) {
+    const before = compileIterationFunction(oldExpression)
+    const after = compileIterationFunction(functionPresets.find((preset) => preset.label === label).expr)
+    for (const [zr, zi, cr, ci] of probes) {
+      const [oldReal, oldScreenY] = before(zr, 0 - zi, cr, 0 - ci, 3)
+      const [real, imag] = after(zr, zi, cr, ci, 3)
+      assert.ok(Math.hypot(real - oldReal, imag + oldScreenY) < 1e-12, label)
+    }
+  }
 })
 
 test('ordinary CPU and Buddhabrot match independent complex arithmetic and escape classification', async () => {

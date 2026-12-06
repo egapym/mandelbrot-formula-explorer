@@ -13,6 +13,9 @@
  * - fractalType: 'mandelbrot' または 'custom'
  * - z0Real, z0Imag: 初期 z 値
  * - coordX, coordY: 表示の中心座標（実部・虚部。虚部は上が正）
+ *
+ * 旧座標系で追加された上下非対称な式は、従来の図形になるよう
+ * 上向きの虚数軸に合わせた式と初期値で定義する。
  */
 export const functionPresets = [
   {
@@ -25,7 +28,7 @@ export const functionPresets = [
     coordY: 0,
   },
   {
-    expr: '(|Re(z)| + i*|Im(z)|)^2 + c',
+    expr: '(|Re(z)| - i*|Im(z)|)^2 + c',
     label: 'Burning Ship',
     z0Real: 0,
     z0Imag: 0,
@@ -45,34 +48,34 @@ export const functionPresets = [
   { expr: 'sinh(0.4*z) + c', label: 'sinh stretch', z0Real: 0, z0Imag: 0 },
   { expr: 'cosh(0.25*z) + c', label: 'cosh arch', z0Real: 0, z0Imag: 0 },
   { expr: 'tanh(z*z) + c', label: 'tanh square', z0Real: 0, z0Imag: 0 },
-  { expr: 'z*z + 0.1*arg(z+c) + c', label: 'argument drift', z0Real: 0, z0Imag: 0 },
+  { expr: 'z*z + 0.1*arg(Re(z+c) - i*Im(z+c)) + c', label: 'argument drift', z0Real: 0, z0Imag: 0 },
   { expr: 'z*z + c/(1+abs2(z))', label: 'abs2 damping', z0Real: 0, z0Imag: 0 },
-  { expr: 'rotate(z*z, pi/2) + c', label: 'z^2 rotated 90°', z0Real: 0, z0Imag: 0, coordX: 0, coordY: 0.5 },
-  { expr: 'fold(z)^2 + c', label: 'fold mirror', z0Real: 0, z0Imag: 0 },
+  { expr: 'rotate(z*z, -pi/2) + c', label: 'z^2 rotated 90°', z0Real: 0, z0Imag: 0, coordX: 0, coordY: 0.5 },
+  { expr: 'conj(fold(z))^2 + c', label: 'fold mirror', z0Real: 0, z0Imag: 0 },
   { expr: 'boxFold(z, 1.2)^2 + c', label: 'boxFold mirror', z0Real: 0, z0Imag: 0 },
-  { expr: 'fract(z*z) + c', label: 'fract tiling', z0Real: 0, z0Imag: 0 },
+  { expr: 'conj(fract(conj(z*z))) + c', label: 'fract tiling', z0Real: 0, z0Imag: 0 },
   { expr: 'mod(z*z, 1) + c', label: 'mod lattice', z0Real: 0, z0Imag: 0 },
   { expr: 'z*z + c + 0.01*sin(n*z)', label: 'iteration ripple', z0Real: 0, z0Imag: 0 },
   { expr: 'z*z + c - 0.15*zAt(20)', label: 'zAt feedback', z0Real: 0, z0Imag: 0 },
   { expr: 'z*z + c + 0.2*zDelay(5)', label: 'zDelay feedback', z0Real: 0, z0Imag: 0 },
-  { expr: 'exp((z^2 + z) / atanSqrt(c^3))', label: 'atan half-angle root', z0Real: 1, z0Imag: 1 },
+  { expr: 'exp((z^2 + z) / atanSqrt(c^3))', label: 'atan half-angle root', z0Real: 1, z0Imag: -1 },
   {
-    expr: '(Re(z) + i*|Im(z)|)^2 + c',
+    expr: '(Re(z) - i*|Im(z)|)^2 + c',
     z0Real: 0,
     z0Imag: 0,
     coordX: -0.5,
     coordY: 0,
   },
-  { expr: '(|Re(z)| + i*|Im(z)|) * conj(c) + c', z0Real: 0, z0Imag: 0 },
+  { expr: '(|Re(z)| - i*|Im(z)|) * conj(c) + c', z0Real: 0, z0Imag: 0 },
   { expr: 'conj(z) * sin(z) + c', z0Real: 0, z0Imag: 0 },
   { expr: 'sin(z) * (1 + |z|) + c', z0Real: 0, z0Imag: 0 },
   {
-    expr: 'sqrt(cos(z * i) ^ pi) + c * ln(c ^ e) / (c / e)',
+    expr: 'sqrt(cos(z * i) ^ pi) + c * conj(ln((Re(c) - i*Im(c)) ^ e)) / (c / e)',
     z0Real: 0,
     z0Imag: 0,
   },
   {
-    expr: 'sin(|Re(z)| + i*Im(c)) * conj(z) + exp(i*|z|) * c',
+    expr: 'sin(|Re(z)| + i*Im(c)) * conj(z) + exp(-i*|z|) * c',
     z0Real: 0,
     z0Imag: 0,
   },
@@ -80,7 +83,7 @@ export const functionPresets = [
   { expr: 'z^(z/c) + c', z0Real: 0, z0Imag: 0 },
   { expr: 'z/(c+1) + c', z0Real: 0, z0Imag: 0, coordX: -1, coordY: 0 },
   {
-    expr: '(1.000333 * conj(z)^3) + (0.000333 * conj(z)^2 * i) - (0.932635 * conj(z)) - (0.361745 * conj(z) * i) + c',
+    expr: '(1.000333 * conj(z)^3) - (0.000333 * conj(z)^2 * i) - (0.932635 * conj(z)) + (0.361745 * conj(z) * i) + c',
     z0Real: 0,
     z0Imag: 0,
   },
@@ -92,7 +95,7 @@ export const functionPresets = [
   { expr: 'exp((z^2-1.00001*z)/c^3)', z0Real: 0, z0Imag: 0 },
   { expr: 'c/z^(c/z)', z0Real: 0, z0Imag: 0 },
   {
-    expr: 'conj(z) * (|Re(c)| - i*|Im(c)|) + sin(Re(z) ^ 2) + ((z^c)/(z+c))^(0.1) + 0.05/(c*0.14)',
+    expr: 'conj(z) * (|Re(c)| + i*|Im(c)|) + sin(Re(z) ^ 2) + ((z^c)/(z+c))^(0.1) + 0.05/(c*0.14)',
     z0Real: 0,
     z0Imag: 0,
   },
@@ -101,8 +104,8 @@ export const functionPresets = [
     z0Real: 1,
     z0Imag: 0,
   },
-  { expr: 'z/i*Re(|c|) + c' },
+  { expr: 'i*z*Re(|c|) + c' },
   { expr: '((1/z)/c)*(z+1/z)', z0Real: 1, z0Imag: 0 },
   { expr: 'conj(c/z)^2 + z', z0Real: 1, z0Imag: 0 },
-  { expr: 'rotate(c,n)*(z+1/z)', label: 'Nebula Dragon', z0Real: 1, z0Imag: 0 },
+  { expr: 'rotate(c,-n)*(z+1/z)', label: 'Nebula Dragon', z0Real: 1, z0Imag: 0 },
 ]
