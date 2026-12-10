@@ -69,16 +69,16 @@ jobs:
             npx --yes clean-css-cli@5 -o "$file" "$file"
           done
 
-          if [ -f dist/index.html ]; then
-            npx --yes html-minifier-terser@7 dist/index.html \
+          find dist -type f -name '*.html' -print0 | while IFS= read -r -d '' file; do
+            npx --yes html-minifier-terser@7 "$file" \
               --collapse-whitespace \
               --remove-comments \
               --remove-redundant-attributes \
               --remove-script-type-attributes \
               --remove-style-link-type-attributes \
               --minify-js true \
-              -o dist/index.html
-          fi
+              -o "$file"
+          done
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3

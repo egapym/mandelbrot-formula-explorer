@@ -7,17 +7,7 @@
   <head>
     <meta charset="UTF-8" />
     <title>Mandelbrot Formula Explorer | Mandelbrot Set Viewer</title>
-    <!-- Google tag (gtag.js) -->
-    <script async src="https://www.googletagmanager.com/gtag/js?id=G-4W09FBQQKN"></script>
-    <script>
-      window.dataLayer = window.dataLayer || []
-      function gtag() {
-        dataLayer.push(arguments)
-      }
-      gtag('js', new Date())
-
-      gtag('config', 'G-4W09FBQQKN')
-    </script>
+    <script type="module" src="./site-analytics.mjs"></script>
     <meta
       name="description"
       content="Interactive Mandelbrot set viewer with deep zoom and WebGPU. Explore Julia sets, Buddhabrot, and custom formulas. Trace orbits and apply Orbit Trap coloring."
@@ -34,6 +24,8 @@
     />
     <meta property="og:url" content="https://mandelbrot-formula-explorer.com/" />
     <meta property="og:site_name" content="Mandelbrot Formula Explorer" />
+    <meta property="og:image" content="https://mandelbrot-formula-explorer.com/images/mandelbrot.webp" />
+    <meta property="og:image:alt" content="Rendered Mandelbrot set with blue and gold bands around its boundary" />
     <script type="application/ld+json">
       {
         "@context": "https://schema.org",
@@ -55,21 +47,19 @@
   <body id="app">
     <header class="site-header">
       <h1 class="site-title">Mandelbrot Formula Explorer</h1>
-      <button
-        type="button"
-        class="support-button"
-        data-bs-toggle="modal"
-        data-bs-target="#support-modal"
-        aria-label="Support Mandelbrot Formula Explorer"
-      >
+      <button type="button" class="support-button" data-bs-toggle="modal" data-bs-target="#support-modal"
+        data-donation-placement="header" aria-label="Support Mandelbrot Formula Explorer">
         SUPPORT
       </button>
+      <div class="site-intro">
+        <p>Explore the Mandelbrot and Julia sets, try your own formulas, and render Buddhabrot images.</p>
+        <nav aria-label="Explore and learn">
+          <a href="./quick-start.html">Quick Start</a>
+          <a href="./examples.html">Examples</a>
+        </nav>
+      </div>
     </header>
     <div id="main">
-      <div id="descripion" hidden>
-        Mobile-friendly online Mandelbrot formula explorer with WebGPU acceleration, deep zoom, custom fractal formulas,
-        Buddhabrot rendering, and permalinks to bookmark or share.
-      </div>
       <div id="mandelbrot">
         <div class="canvas-wrap" id="mandelbrot-canvas-wrap">
           <canvas id="mandelbrot-canvas"></canvas>
@@ -896,6 +886,13 @@
               </button>
             </div>
           </div>
+          <div id="image-save-support" class="image-save-support" hidden>
+            <span>Enjoying the explorer?</span>
+            <button type="button" data-bs-toggle="modal" data-bs-target="#support-modal" data-donation-placement="image_save">
+              Support development
+            </button>
+            <button type="button" id="dismiss-image-save-support" class="btn-close" aria-label="Dismiss support message"></button>
+          </div>
           <div class="g-1 row settings-action-row settings-action-row--secondary">
             <div class="col-12 d-flex align-items-center">
               <button
@@ -1041,35 +1038,24 @@
         </div>
       </div>
 
-	      <div class="modal fade support-modal" id="support-modal" tabindex="-1" aria-labelledby="support-title" aria-hidden="true">
-	        <div class="modal-dialog modal-dialog-centered">
-	          <div class="modal-content">
-	            <div class="modal-body">
-	              <button type="button" class="btn-close support-close" data-bs-dismiss="modal" aria-label="Close"></button>
-	              <div class="support-copy">
-	                <p class="support-kicker">A small offering to the infinite ☕✨</p>
-	                <h2 id="support-title">Fuel the Lab</h2>
-	                <p>
-	                  Every click opens another tiny universe: spirals, storms, and impossible coastlines waiting at
-	                  the next zoom. Infinity is generous like that.
-	                </p>
-	                <p>
-	                  The developer, regrettably, is finite. If this explorer has stolen a pleasant minute from time,
-	                  a coffee helps keep the math glowing and the laboratory machinery humming. 🔭
-	                </p>
-	              </div>
-	              <a
-	                class="support-donate-link"
-	                href="https://donate.stripe.com/3cIeVdegP1wq9gYf9ef7i00"
-	                target="_blank"
-	                rel="noopener noreferrer"
-	              >
-	                Send Coffee Into the Lab ☕
-	              </a>
-	            </div>
-	          </div>
-	        </div>
-	      </div>
+      <div class="modal fade support-modal" id="support-modal" tabindex="-1" aria-labelledby="support-title"
+        aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered">
+          <div class="modal-content">
+            <div class="modal-body">
+              <button type="button" class="btn-close support-close" data-bs-dismiss="modal" aria-label="Close"></button>
+              <div class="support-copy">
+                <h2 id="support-title">Support Mandelbrot Formula Explorer</h2>
+                <p>Your donation supports ongoing development and maintenance of this free fractal explorer.</p>
+                </div>
+                <a class="support-donate-link" href="https://donate.stripe.com/3cIeVdegP1wq9gYf9ef7i00" target="_blank"
+                  rel="noopener noreferrer">
+                  Donate via Stripe
+                </a>
+                </div>
+                </div>
+                </div>
+                </div>
 
 	      <div
 	        class="modal fade"

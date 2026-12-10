@@ -19,8 +19,12 @@ const server = http.createServer((req, res) => {
     contentType = 'application/javascript'
   } else if (ext === '.css') {
     contentType = 'text/css'
-  } else if (ext === '.mjs') {
-    contentType = 'application/javascript'
+  } else if (ext === '.webp') {
+    contentType = 'image/webp'
+  } else if (ext === '.xml') {
+    contentType = 'application/xml; charset=utf-8'
+  } else if (ext === '.txt') {
+    contentType = 'text/plain; charset=utf-8'
   }
   fs.readFile(filePath, (err, data) => {
     if (err) {

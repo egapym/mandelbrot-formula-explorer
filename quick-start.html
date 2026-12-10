@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Mandelbrot Formula Explorer | Quick Start Guide</title>
+    <meta name="description" content="Learn how to zoom, explore Julia sets, try custom fractal formulas, and save or share your work in Mandelbrot Formula Explorer." />
+    <link rel="canonical" href="https://mandelbrot-formula-explorer.com/quick-start.html" />
+    <link rel="icon" href="./favicon.ico" />
+    <meta property="og:type" content="article" />
+    <meta property="og:site_name" content="Mandelbrot Formula Explorer" />
+    <meta property="og:title" content="Mandelbrot Formula Explorer | Quick Start Guide" />
+    <meta property="og:description" content="Learn how to zoom, explore Julia sets, try custom fractal formulas, and save or share your work in Mandelbrot Formula Explorer." />
+    <meta property="og:url" content="https://mandelbrot-formula-explorer.com/quick-start.html" />
+    <meta property="og:image" content="https://mandelbrot-formula-explorer.com/images/mandelbrot.webp" />
+    <meta property="og:image:alt" content="The Mandelbrot set rendered with colored bands along the boundary" />
+    <link rel="stylesheet" href="./learn.css" />
+    <script type="module" src="./site-analytics.mjs"></script>
+  </head>
+  <body>
+    <header class="learn-header">
+      <a class="learn-brand" href="./">Mandelbrot Formula Explorer</a>
+      <nav aria-label="Explore and learn">
+        <a href="./quick-start.html" aria-current="page">Quick Start</a>
+        <a href="./examples.html">Examples</a>
+      </nav>
+    </header>
+    <main class="learn-main">
+      <h1>Explore your first fractal</h1>
+      <p class="learn-lead">Start with the Mandelbrot set. Find a shape you like, follow its boundary, and see how it changes as you zoom.</p>
+      <a class="learn-action" href="./">Open the Explorer</a>
+
+      <section>
+        <h2>1. Move and zoom</h2>
+        <p>Drag the image to move around. Scroll or pinch over a point to zoom there. Start near the boundary between the dark interior and the colored bands.</p>
+        <p>Use the button on the canvas to show settings if they are hidden. To return to the starting view, select <strong>Mandelbrot</strong> under <strong>Fractal Type</strong> and use <strong>Reset All Settings</strong>.</p>
+      </section>
+
+      <section>
+        <h2>2. Try another formula or a Julia set</h2>
+        <p>Choose a preset under <strong>Fractal Type</strong>, or enter <code>sin(z) + c</code> in <strong>Iteration Function</strong> and leave the field to apply it. Change <strong>Palette</strong> to recolor the result.</p>
+        <p>Turn on <strong>Julia Set</strong>. The center of the main image sets the Julia parameter. Drag the main image to center points on either side of the boundary and compare the shapes.</p>
+      </section>
+
+      <section>
+        <h2>3. Render a Buddhabrot</h2>
+        <p>Select the <strong>Mandelbrot</strong> preset, then choose <strong>Render Buddhabrot</strong> in the Buddhabrot settings. Start with fewer <strong>Samples</strong> for a quicker preview, then increase the count for more detail.</p>
+        <p>Try <strong>Anti-Buddhabrot</strong> under <strong>Buddhabrot Mode</strong> and render again to compare paths that stay within the escape radius.</p>
+      </section>
+
+      <section>
+        <h2>4. Save or share a view</h2>
+        <p>Use <strong>Save Image</strong> to export a PNG. To share the current view and its settings, copy the URL from the address bar after the image updates.</p>
+      </section>
+      <p><a href="./examples.html">See rendered examples and open them in the Explorer</a></p>
+    </main>
+  </body>
+</html>

@@ -21,6 +21,7 @@ import {
 } from './buddhaPalettes.mjs'
 import { compileIterationFunction, getIterationHistoryRequirements, getParsedExpression, usesIterationHistory } from './customFunctionParser.mjs'
 import { readSettingsControls, writeSettingsControls, encodeSettings, decodeSettings } from './settingsState.mjs'
+import { trackSiteEvent } from './site-analytics.mjs'
 import * as favorites from './favorites.js'
 import { functionPresets } from './functionPresets.mjs'
 import * as fxp from './fxp.mjs'
@@ -10801,7 +10802,7 @@ function captureCanvasForExport(canvas) {
   return output
 }
 
-function downloadCanvasAsPNG(canvas, filename) {
+function downloadCanvasAsPNG(canvas, filename, onDownloadStarted) {
   function download(url) {
     const link = document.createElement('a')
     link.href = url
@@ -10809,6 +10810,7 @@ function downloadCanvasAsPNG(canvas, filename) {
     document.body.appendChild(link)
     link.click()
     link.remove()
+    onDownloadStarted()
   }
 
   try {
@@ -10829,11 +10831,42 @@ function downloadCanvasAsPNG(canvas, filename) {
 
 function saveCanvasAsPNG() {
   const timestamp = Date.now()
-  downloadCanvasAsPNG(captureCanvasForExport(canvasElement), `fractal_${timestamp}.png`)
+  let downloadStarted = false
+  function onDownloadStarted() {
+    // 1 回の保存で Mandelbrot と Julia の両方が出力されても、案内と計測は 1 回だけ行う。
+    if (downloadStarted) return
+    downloadStarted = true
+    trackSiteEvent('image_download_start')
+    const prompt = document.getElementById('image-save-support')
+    if (prompt.dataset.shown) return
+    prompt.hidden = false
+    prompt.dataset.shown = 'true'
+    trackSiteEvent('donation_prompt_shown', { placement: 'image_save' })
+  }
+
+  downloadCanvasAsPNG(captureCanvasForExport(canvasElement), `fractal_${timestamp}.png`, onDownloadStarted)
   if (juliaState.active && juliaCanvasElement) {
     const image = captureCanvasForExport(juliaCanvasElement)
-    setTimeout(() => downloadCanvasAsPNG(image, `julia_${timestamp}.png`), 200)
+    setTimeout(() => downloadCanvasAsPNG(image, `julia_${timestamp}.png`, onDownloadStarted), 200)
   }
+}
+
+function initSupport() {
+  const modal = document.getElementById('support-modal')
+  let placement = 'header'
+  modal.addEventListener('show.bs.modal', (event) => {
+    placement = event.relatedTarget?.dataset.donationPlacement ?? 'header'
+  })
+  modal.addEventListener('shown.bs.modal', () => {
+    trackSiteEvent('donation_prompt_open', { placement })
+  })
+  modal.querySelector('.support-donate-link').addEventListener('click', () => {
+    trackSiteEvent('donation_checkout_click', { placement })
+  })
+  document.getElementById('dismiss-image-save-support').addEventListener('click', () => {
+    document.getElementById('image-save-support').hidden = true
+    document.getElementById('save-image').focus()
+  })
 }
 
 function isCanvasContextClick(event) {
@@ -11067,4 +11100,5 @@ function initFromParams(params) {
 // 自動テストや外部利用向けに、主要レンダラークラスを公開する
 export { JuliaRenderer, Mandelbrot }
 
+initSupport()
 window.onload = init

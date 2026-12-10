@@ -1,0 +1,4 @@
+User-agent: *
+Disallow:
+
+Sitemap: https://mandelbrot-formula-explorer.com/sitemap.xml

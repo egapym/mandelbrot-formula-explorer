@@ -25,6 +25,9 @@ This project extends the original work by Bert Baron with advanced rendering mod
 
 ## Quick Start
 
+For the hosted explorer, see the [Quick Start](https://mandelbrot-formula-explorer.com/quick-start.html)
+and [rendered examples](https://mandelbrot-formula-explorer.com/examples.html).
+
 1. Clone this repository.
 2. Start the local server:
 
@@ -37,6 +40,21 @@ node server.js
 ```text
 http://localhost:3030
 ```
+
+## Search and donation reporting
+
+After publishing the site, submit `https://mandelbrot-formula-explorer.com/sitemap.xml` in Search Console and inspect the home page, Quick Start, and Examples. Compare search impressions and clicks by page and query. GA4 also shows visits from other search engines.
+
+Use GA4 sessions for the donation funnel. On the production host, the app records these events:
+
+| Event | What it measures |
+| --- | --- |
+| `image_download_start` | Save Image started exporting at least one PNG. |
+| `donation_prompt_shown` | The inline support message appeared after a download started. |
+| `donation_prompt_open` | The support dialog became visible. |
+| `donation_checkout_click` | The visitor clicked the Stripe link in the support dialog. |
+
+For the donation events, register an event-scoped GA4 custom dimension for `placement` to report `header` and `image_save` separately. Count sessions with each event, and use successful payments for the site's payment link in Stripe to count completed donations over the same period. Check that GA4's enhanced measurement does not record a new page view for every browser-history change before comparing page view totals.
 
 ## Core Rendering Strategy
 

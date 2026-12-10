@@ -1,0 +1,107 @@
+:root {
+  color-scheme: dark;
+  font: 100%/1.6 system-ui, sans-serif;
+  color: #e8f0ed;
+  background: #101916;
+}
+
+body {
+  margin: 0;
+}
+
+a {
+  color: #baf29d;
+  text-underline-offset: 0.18em;
+}
+
+a:focus-visible {
+  outline: 2px solid #baf29d;
+  outline-offset: 4px;
+}
+
+.learn-header, .learn-main {
+  box-sizing: border-box;
+  width: min(100%, 68rem);
+  margin-inline: auto;
+  padding-inline: clamp(1rem, 4vw, 2.5rem);
+}
+
+.learn-header {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.5rem;
+  padding-block: 1rem;
+  border-bottom: 1px solid #40524a;
+}
+
+.learn-header nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+}
+
+.learn-brand, .learn-header [aria-current] {
+  font-weight: 700;
+}
+
+.learn-main {
+  padding-block: clamp(1.5rem, 5vw, 3rem);
+}
+
+.learn-main h1 {
+  margin: 0;
+  font-size: clamp(1.85rem, 6vw, 3rem);
+  line-height: 1.14;
+}
+
+.learn-lead {
+  color: #c9dbd2;
+  font-size: 1.15rem;
+}
+
+.learn-main p {
+  max-width: 65ch;
+}
+
+.learn-main section {
+  margin-block: 2.25rem;
+}
+
+.learn-action {
+  display: inline-block;
+  border: 1px solid #779d7c;
+  border-radius: 0.35rem;
+  padding: 0.35rem 0.65rem;
+  text-decoration: none;
+}
+
+.learn-action:hover {
+  background: #223c2b;
+}
+
+.example-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 21rem), 1fr));
+  gap: 1.5rem;
+}
+
+.example-grid article {
+  min-width: 0;
+  padding: 0.85rem;
+  border: 1px solid #40524a;
+  border-radius: 0.5rem;
+  background: #17241f;
+}
+
+.example-grid article h3 {
+  margin: 0 0 0.6rem;
+}
+
+.example-grid img {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: #080d0a;
+  border-radius: 0.25rem;
+}
