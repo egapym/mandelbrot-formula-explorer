@@ -79,14 +79,27 @@ test('iteration reads z, c and their history on the same imaginary axis', () => 
   assert.deepEqual(history.z, [[0, 0.25], [0, 1]])
 })
 
-test('asymmetric presets retain their visible orientation from the former coordinate system', () => {
+test('asymmetric presets follow their specified imaginary-axis orientation', () => {
   const previous = [
     ['Burning Ship', '(|Re(z)| + i*|Im(z)|)^2 + c'],
     ['argument drift', 'z*z + 0.1*arg(z+c) + c'],
-    ['z^2 rotated 90°', 'rotate(z*z, pi/2) + c'],
-    ['fold mirror', 'fold(z)^2 + c'],
-    ['fract tiling', 'fract(z*z) + c'],
-    ['Nebula Dragon', 'rotate(c,n)*(z+1/z)'],
+    ['Nebula Dragon(Buddhabrot)', 'rotate(c,n)*(z+1/z)'],
+  ]
+  // 数式が更新されたプリセットは、現在の定義を複素数演算で個別に確かめる。
+  const updated = [
+    ['z^2 rotated 90°', (z, c) => {
+      const [real, imag] = mul(z, z)
+      return add([-imag, real], c)
+    }],
+    ['Quartic Fold Mirror', (z, c) => {
+      const [real, imag] = mul(z, z)
+      const reflected = [Math.abs(real), -Math.abs(imag)]
+      return add(mul(reflected, reflected), c)
+    }],
+    ['fract tiling', ([real, imag], [cr, ci]) => [
+      real - Math.floor(real) + 2 * cr,
+      imag - Math.floor(imag) + 2 * ci,
+    ]],
   ]
   const probes = [
     [0.3, 0.4, -0.9, 0.22],
@@ -94,13 +107,23 @@ test('asymmetric presets retain their visible orientation from the former coordi
     [-0.81, 0.21, 0.4, -0.41],
     [-0.15, 0, -0.7, 0],
   ]
-  for (const [label, oldExpression] of previous) {
-    const before = compileIterationFunction(oldExpression)
-    const after = compileIterationFunction(functionPresets.find((preset) => preset.label === label).expr)
+  const historical = previous.map(([label, expression]) => {
+    const iterate = compileIterationFunction(expression)
+    return [label, ([zr, zi], [cr, ci]) => {
+      // 実軸上で atan2 の分岐が変わらないよう、旧座標変換と同じ減算を使う。
+      const [real, screenY] = iterate(zr, 0 - zi, cr, 0 - ci, 3)
+      return [real, 0 - screenY]
+    }]
+  })
+  for (const [label, expected] of [...historical, ...updated]) {
+    const preset = functionPresets.find((item) => item.label === label)
+    assert.ok(preset, `Missing preset: ${label}`)
+    const iterate = compileIterationFunction(preset.expr)
     for (const [zr, zi, cr, ci] of probes) {
-      const [oldReal, oldScreenY] = before(zr, 0 - zi, cr, 0 - ci, 3)
-      const [real, imag] = after(zr, zi, cr, ci, 3)
-      assert.ok(Math.hypot(real - oldReal, imag + oldScreenY) < 1e-12, label)
+      const [expectedReal, expectedImag] = expected([zr, zi], [cr, ci])
+      const [real, imag] = iterate(zr, zi, cr, ci, 3)
+      assert.ok(Math.hypot(real - expectedReal, imag - expectedImag) < 1e-12,
+        `${label}: (${zr}, ${zi}), (${cr}, ${ci}) → [${real}, ${imag}], expected [${expectedReal}, ${expectedImag}]`)
     }
   }
 })
