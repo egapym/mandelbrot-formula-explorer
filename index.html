@@ -1182,7 +1182,7 @@
 	                    <tr>
 	                      <td><code>tan(x)</code></td>
 	                      <td>Complex tangent.</td>
-	                      <td><code>tan(0.5*z) + c</code></td>
+                        <td><code>tan(z)^2 + c</code></td>
 	                    </tr>
 	                    <tr>
 	                      <td><code>sinh(x)</code></td>
@@ -1232,7 +1232,7 @@
 	                    <tr>
 	                      <td><code>mod(x,y)</code></td>
 	                      <td>Component-wise modulo.</td>
-	                      <td><code>mod(z*z, 1) + c</code></td>
+                        <td><code>z*z + 3*mod(c*c, 1+i) - (2.1 + 1.5*i)</code></td>
 	                    </tr>
 	                    <tr>
 	                      <td><code>rotate(x,a)</code></td>
