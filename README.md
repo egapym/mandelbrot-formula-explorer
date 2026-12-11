@@ -353,6 +353,19 @@ node test/renderPerformanceBenchmark.mjs --baseline-snapshot "$benchmark_dir/bef
 the executable is outside the usual Chrome or Chromium installation locations.
 The browser and adapter type are verified before reporting each GPU run.
 
+For short render times, increase the work per render:
+
+```sh
+node test/renderPerformanceBenchmark.mjs --baseline HEAD --backend all --workload 10
+```
+
+`--workload` accepts integers from 1 to 16 and defaults to 1. For Mandelbrot,
+Julia, custom formulas, and Orbit Trap, it scales the pixel count approximately
+by that factor while preserving the aspect ratio and view. For Buddhabrot and
+Anti-Buddhabrot, it multiplies the sample count and keeps the resolution fixed.
+Both revisions use identical settings. The table shows the actual resolution and
+sample count. Increase `--timeout` if a backend needs more than 600 seconds.
+
 The cases cover standard Mandelbrot, Julia, custom formulas, fixed and variable
 rotation, Orbit Trap, Buddhabrot, and Anti-Buddhabrot. Each case uses matching
 coordinates, resolution, iteration count, and, for Buddhabrot, a fixed sample

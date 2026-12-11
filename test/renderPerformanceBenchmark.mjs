@@ -23,6 +23,7 @@ function parseOptions() {
     'save-baseline': { type: 'string' },
     backend: { type: 'string', default: 'native' },
     cases: { type: 'string' },
+    workload: { type: 'string', default: '1' },
     rounds: { type: 'string', default: '7' },
     warmup: { type: 'string', default: '2' },
     timeout: { type: 'string', default: '600' },
@@ -33,9 +34,10 @@ function parseOptions() {
   if (values.help) {
     console.log(
       'node test/renderPerformanceBenchmark.mjs [--baseline REV | --baseline-snapshot DIR] [--backend cpu|native|swift|all]\n' +
-      '  [--cases NAME,NAME] [--rounds N] [--warmup N] [--timeout SECONDS] [--json] [--list]\n' +
+      '  [--cases NAME,NAME] [--workload N] [--rounds N] [--warmup N] [--timeout SECONDS] [--json] [--list]\n' +
       'node test/renderPerformanceBenchmark.mjs --save-baseline DIR\n' +
       'Defaults: HEAD, native, all cases, 7 measured pairs, 2 warmup pairs, 600 seconds per backend.\n' +
+      '--workload 1–16 (default 1): multiplies pixel count or Buddhabrot samples per render.\n' +
       'Set CHROME_BIN to override Chrome/Chromium discovery.',
     )
     return null
@@ -67,6 +69,7 @@ function parseOptions() {
     saveBaseline: values['save-baseline'],
     backends: values.backend === 'all' ? backends : [values.backend],
     cases,
+    workload: readInteger('workload', 1, 16),
     rounds: readInteger('rounds', 1, 1000),
     warmup: readInteger('warmup', 0, 1000),
     timeout: readInteger('timeout', 1, 3600),
@@ -319,7 +322,8 @@ async function main() {
     for (const backend of options.backends) {
       console.error(backend + ': ' + options.rounds + ' measured pairs, ' + options.warmup + ' warmup pairs')
       const measured = await runChrome(executable, directory, origin, {
-        backend, cases: options.cases, rounds: options.rounds, warmup: options.warmup, timeout: options.timeout,
+        backend, cases: options.cases, workload: options.workload,
+        rounds: options.rounds, warmup: options.warmup, timeout: options.timeout,
       }, interruption.signal)
       for (const result of measured.results) {
         result.wall = summarize(result.samples, 'wallMs')
@@ -337,9 +341,16 @@ async function main() {
         : '—'
       const baselineLabel = baseline.head.slice(0, 12) + (baseline.kind === 'snapshot' ? ' (snapshot)' : '')
       console.log('Baseline ' + baselineLabel + ' → working tree at ' + head.slice(0, 12) + (dirty ? ' (modified)' : ''))
+      console.log('Workload ' + options.workload + '×')
       for (const { backend, chrome, adapter, results: rows } of results) {
         console.log(backend + ' · ' + chrome + (adapter ? ' · ' + adapter.vendor + ' ' + adapter.architecture : ''))
-        console.table(rows.map(({ name, wall, gpu }) => ({ case: name, completion: format(wall), compute: format(gpu) })))
+        console.table(rows.map(({ name, settings, wall, gpu }) => ({
+          case: name,
+          resolution: `${settings.width}×${settings.height}`,
+          ...(settings.samples ? { samples: settings.samples } : {}),
+          completion: format(wall),
+          compute: format(gpu),
+        })))
       }
     }
   } finally {

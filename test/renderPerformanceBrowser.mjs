@@ -17,14 +17,14 @@ export const renderCases = {
   'rotate-buddhabrot': { route: 'buddha', type: 'custom', expression: 'rotate(z*z, Re(z)) + c', rotateView: true },
 }
 
-function settingsFor(spec, cpu) {
+function settingsFor(spec, cpu, workload) {
   const buddha = spec.route === 'buddha'
   const standardSize = !cpu && (!spec.route || spec.route === 'mandelbrot')
-  const width = standardSize ? 960 : 640
-  const height = standardSize ? 540 : 360
+  // 画角を変えずに画素数を増やすため、16:9 の縦横比を保つ。
+  const size = Math.round((standardSize ? 60 : 40) * (buddha ? 1 : Math.sqrt(workload)))
   return {
-    width,
-    height,
+    width: 16 * size,
+    height: 9 * size,
     maxIter: standardSize ? 384 : 256,
     center: spec.rotateView ? { x: 0, y: -0.5 } : { x: -0.5, y: 0 },
     zoom: 1,
@@ -45,7 +45,7 @@ function settingsFor(spec, cpu) {
       },
     } : spec.route === 'trap' ? { trapSpec: { mode: 'distance_closest', shape: 'ring', size: 0.5 } } : {}),
     ...(buddha ? {
-      samples: 100_000, sampleSeed: SEED, mode: spec.mode ?? 'buddha', buddhaBandMode: 'perPoint',
+      samples: 100_000 * workload, sampleSeed: SEED, mode: spec.mode ?? 'buddha', buddhaBandMode: 'perPoint',
       paletteName: 'Preset-05', samplingRange: 'current',
     } : {}),
   }
@@ -280,7 +280,7 @@ async function createRenderer(variant, spec, settings, device) {
 
 async function compareCase(name, config, timer) {
   const spec = renderCases[name]
-  const settings = settingsFor(spec, config.backend === 'cpu')
+  const settings = settingsFor(spec, config.backend === 'cpu', config.workload)
   const renderers = []
   try {
     for (const variant of ['before', 'after']) {
