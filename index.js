@@ -6828,7 +6828,7 @@ function onJuliaMouseMove(evt) {
     }
     return
   }
-  // 固定した Julia 軌道の十字付近では、解除できることが分かるようポインター表示にする
+  // 固定した Julia 軌道のマーカー付近では、解除できることが分かるようポインター表示にする
   if (orbitDrawEnabled && juliaPinnedOrbit && juliaState.active && juliaState.renderer) {
     const renderer = juliaState.renderer
     const rect = renderer.canvas.getBoundingClientRect()
@@ -7289,18 +7289,18 @@ function _getOrbitGradientColor(iterationIndex, totalIterations) {
  * @param orbit           [[re,im], ...]
  * @param escaped         軌道が脱出したか
  * @param complexToScreen (re,im) → [px,py]
- * @param crosshairRe/Im  十字マーカー用の複素座標
+ * @param markerRe/Im     選択位置のマーカー用の複素座標
  * @param directCx/Cy     任意の事前計算済み CSS 座標
  *                        （深いズームでの Float64 桁落ちを避けるため、指定時は
- *                         十字マーカーに complexToScreen を使わない）
+ *                         マーカーに complexToScreen を使わない）
  */
 function _paintOrbitOnCtx(
   ctx,
   orbit,
   escaped,
   complexToScreen,
-  crosshairRe,
-  crosshairIm,
+  markerRe,
+  markerIm,
   directCx = null,
   directCy = null,
 ) {
@@ -7363,19 +7363,14 @@ function _paintOrbitOnCtx(
   }
 
   // 直接計算した CSS 座標があれば使い、深いズーム時の Float64 桁落ちを避ける
-  const [cx, cy] = directCx !== null ? [directCx, directCy] : complexToScreen(crosshairRe, crosshairIm)
-  _paintCrosshairOnCtx(ctx, cx, cy)
-}
-
-function _paintCrosshairOnCtx(ctx, cx, cy) {
-  ctx.strokeStyle = 'rgba(255, 240, 60, 0.9)'
-  ctx.lineWidth = 1.5
-  const s = 5
+  const [cx, cy] = directCx !== null ? [directCx, directCy] : complexToScreen(markerRe, markerIm)
+  ctx.strokeStyle = '#132031'
+  ctx.lineWidth = 4
   ctx.beginPath()
-  ctx.moveTo(cx - s, cy)
-  ctx.lineTo(cx + s, cy)
-  ctx.moveTo(cx, cy - s)
-  ctx.lineTo(cx, cy + s)
+  ctx.arc(cx, cy, 5, 0, Math.PI * 2)
+  ctx.stroke()
+  ctx.strokeStyle = '#ffffff'
+  ctx.lineWidth = 2
   ctx.stroke()
 }
 
@@ -7393,9 +7388,9 @@ function clearOrbitCanvas() {
  *
  * @param cReal   c の実部（Float64。周期検出と相対位置の基準に使う）
  * @param cImag   c の画面座標での虚部（Float64、下が正）
- * @param refPixX 任意: fractal キャンバスの物理ピクセル X（ホバー十字用）
+ * @param refPixX 任意: fractal キャンバスの物理ピクセル X（ホバー時のマーカー用）
  * @param refPixY 任意: fractal キャンバスの物理ピクセル Y
- * @param cReFxp  任意: FxP 実部。どのズームでも高精度な軌道と十字を描ける
+ * @param cReFxp  任意: FxP 実部。どのズームでも高精度な軌道とマーカーを描ける
  * @param cImFxp  任意: 画面座標での FxP 虚部
  */
 function drawOrbitOnCanvasAtComplex(cReal, cImag, refPixX = null, refPixY = null, cReFxp = null, cImFxp = null) {
@@ -7421,7 +7416,7 @@ function drawOrbitOnCanvasAtComplex(cReal, cImag, refPixX = null, refPixY = null
   const centerX = orbitView.center[0].toNumber ? orbitView.center[0].toNumber() : 0
   const centerY = orbitView.center[1].toNumber ? orbitView.center[1].toNumber() : 0
 
-  // 十字マーカーの位置は、使える中で最も精度の高い方法で求める:
+  // マーカーの位置は、使える中で最も精度の高い方法で求める:
   //   1. FxP 演算（どのズームでも Float64 の桁落ちを避ける）
   //   2. 物理ピクセルをそのまま使う（ホバー時、複素座標へ戻さない）
   //   3. Float64 計算式（低ズーム向け。zoom > 約 1e12 ではずれる可能性あり）
@@ -7624,7 +7619,7 @@ function drawOrbitOnJuliaCanvas(clientX, clientY) {
   const jCenterY = renderer.center[1].toNumber ? renderer.center[1].toNumber() : 0
   const z0Real = (px - jW / 2) / scale + jCenterX
   const z0Imag = (py - jH / 2) / scale + jCenterY
-  // 十字マーカーを高精度に置けるよう、物理ピクセル座標も渡す
+  // マーカーを高精度に置けるよう、物理ピクセル座標も渡す
   drawOrbitOnJuliaCanvasAtComplex(z0Real, z0Imag, px, py)
 }
 
@@ -7775,7 +7770,7 @@ function onMouseMove(evt) {
     updateMousePos(evt)
   }
   const buddhaOnJuliaView = isBuddhabrotViewShownOnJulia()
-  // 固定した軌道の十字付近では、解除できることが分かるようポインター表示にする
+  // 固定した軌道のマーカー付近では、解除できることが分かるようポインター表示にする
   if (orbitDrawEnabled && pinnedOrbit) {
     const [px_c, py_c] = toGraphicsCoordinates(clientX, clientY)
     const zoomVal = fractal.zoom.toNumber ? fractal.zoom.toNumber() : 1
