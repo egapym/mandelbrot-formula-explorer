@@ -6273,6 +6273,7 @@ function stopRenderingForJuliaToggleDuringBuddhabrot() {
 }
 
 const scaleFactor = 1.03 // ズームを滑らかに保ちつつ 1 スクロールあたり約 3% にする
+const TRACKPAD_PINCH_ZOOM_SENSITIVITY = 4 // 大きくすると同じピンチ量で拡大・縮小が速くなる
 
 function zoomWithClicks(clicks, cooldown, options = {}) {
   zoomWithFactor(scaleFactor ** clicks, cooldown, options)
@@ -6288,7 +6289,9 @@ function getWheelZoomDelta(evt) {
   } else {
     delta = evt.wheelDelta ? evt.wheelDelta / 40 : evt.detail ? -evt.detail : 0
   }
-  return INVERT_SCROLL ? delta : -delta
+  // Chrome などではトラックパッドのピンチが ctrlKey 付きの wheel イベントとして届く。
+  const sensitivity = evt.type === 'wheel' && evt.ctrlKey ? TRACKPAD_PINCH_ZOOM_SENSITIVITY : 1
+  return (INVERT_SCROLL ? delta : -delta) * sensitivity
 }
 
 function hasPendingInteractivePan() {
