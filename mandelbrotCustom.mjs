@@ -4,10 +4,11 @@
  * Licensed under GPL-3.0.
  */
 
-import { compileIterationFunction, usesIterationHistory } from './customFunctionParser.mjs'
+import { compileIterationFunction, isConvergenceIteration, usesIterationHistory } from './customFunctionParser.mjs'
 import { calculatePixelOrbitTrap } from './orbitTrap.mjs'
 import { OrbitReplay } from './orbitReplay.mjs'
-import { createOrbitTrapSupersampler } from './palette.js'
+import { convergenceLight, convergenceRgb, createOrbitTrapSupersampler } from './palette.js'
+import { CONVERGED_FLAG } from './sharedCalculations.mjs'
 import { WorkerContext } from './workerContext.mjs'
 
 // ============================================================================
@@ -26,6 +27,14 @@ const ITERATION_CONFIG = {
   SIGN_NOT_ESCAPED: 0,
   SIGN_SAME_QUADRANT: 1,
   SIGN_DIFF_QUADRANT: 2,
+}
+
+function terminalSign(iter, real, imaginary, converged) {
+  if (iter < ITERATION_CONFIG.ESCAPE_OFFSET) return ITERATION_CONFIG.SIGN_NOT_ESCAPED
+  const quadrant = (real >= 0) === (imaginary >= 0)
+    ? ITERATION_CONFIG.SIGN_SAME_QUADRANT
+    : ITERATION_CONFIG.SIGN_DIFF_QUADRANT
+  return quadrant | (converged ? CONVERGED_FLAG : 0)
 }
 
 const DEFAULT_FUNCTION = 'z*z + c'
@@ -143,6 +152,11 @@ export class MandelbrotCustom {
         ((task.yOffset + h) * (frameBottomRightFloat[1] - frameTopLeftFloat[1])) / task.frameHeight,
     ]
 
+    if (task.supersampling && task.convergenceSupersampling) {
+      const rgba = this.calculateConvergenceColors(task, topLeftFloat, bottomRightFloat)
+      return { type: 'answer', task, rgba }
+    }
+
     const values = new Int32Array(w * h)
     const smooth = task.smooth ? new Uint8ClampedArray(w * h) : null
     const signs = new Int8Array(w * h)
@@ -155,7 +169,7 @@ export class MandelbrotCustom {
     const replayWorthwhile =
       /\b(?:sin|cos|tan|sinh|cosh|tanh|exp|log|log10|sqrt|atanSqrt|zAt|zDelay|delayZ)\s*\(/i.test(functionStr)
     this._trapReplay =
-      task.trapSpec && !task.supersampling && replayWorthwhile
+      task.trapSpec && !task.supersampling && replayWorthwhile && !isConvergenceIteration(functionStr)
         ? new OrbitReplay(this.compiledFunction, task.maxIter, usesIterationHistory(functionStr))
         : null
     this._trapSkipTopLeft = task.skipTopLeft
@@ -200,6 +214,49 @@ export class MandelbrotCustom {
       zimag: zimag,
       otData: otData,
     }
+  }
+
+  calculateConvergenceColors(task, topLeft, bottomRight) {
+    const { w, h, supersampling, jobToken, smooth, convergenceSupersampling } = task
+    const rgba = new Uint8ClampedArray(w * h * 4)
+    const [left, top] = topLeft
+    const dx = (bottomRight[0] - left) / w
+    const dy = (bottomRight[1] - top) / h
+    const samples = supersampling * supersampling
+    const bailout = this.escapeRadius ** 2
+    const iterate = this.fractalType === 'julia-custom' ? this.juliaIterate.bind(this) : this.iterate.bind(this)
+    const density = 2 ** (convergenceSupersampling.density / 10)
+    const rotate = convergenceSupersampling.rotate
+
+    for (let y = 0; y < h; y++) {
+      if (this.ctx.shouldStop(jobToken)) break
+      for (let x = 0; x < w; x++) {
+        let red = 0, green = 0, blue = 0
+        for (let sy = 0; sy < supersampling; sy++) {
+          for (let sx = 0; sx < supersampling; sx++) {
+            const re = left + (x + (sx + 0.5) / supersampling - 0.5) * dx
+            const im = top + (y + (sy + 0.5) / supersampling - 0.5) * dy
+            let [iter, zq, zr, zi, converged] = iterate(re, im, this.max_iter, bailout)
+            if (smooth && iter >= ITERATION_CONFIG.ESCAPE_OFFSET && zq > 1) {
+              const nu = Math.log2(Math.log2(zq)) - 1
+              iter = Math.max(ITERATION_CONFIG.ESCAPE_OFFSET, Math.floor(iter + 1 - nu))
+            }
+            const count = iter - ITERATION_CONFIG.ESCAPE_OFFSET
+            const light = count < 0 ? 0 : Math.round(convergenceLight(density * count))
+            const [r, g, b] = convergenceRgb(converged, zr, zi, light, rotate)
+            red += r
+            green += g
+            blue += b
+          }
+        }
+        const offset = (y * w + x) * 4
+        rgba[offset] = Math.round(red / samples)
+        rgba[offset + 1] = Math.round(green / samples)
+        rgba[offset + 2] = Math.round(blue / samples)
+        rgba[offset + 3] = 255
+      }
+    }
+    return rgba
   }
 
   /**
@@ -324,7 +381,7 @@ export class MandelbrotCustom {
               const sampleRe = re + (dr * (sx + 0.5)) / samples
               const sampleIm = im + (di * (sy + 0.5)) / samples
               if (smooth) {
-                let [iter, zq, zrE, ziE] = this.juliaIterate(
+                let [iter, zq, zrE, ziE, converged] = this.juliaIterate(
                   sampleRe,
                   sampleIm,
                   this.max_iter,
@@ -339,28 +396,28 @@ export class MandelbrotCustom {
                 }
                 totalIter += iter
                 totalNu += nu
-                if (sy === 0 && sx === 0)
-                  capturedSign =
-                    iter >= ITERATION_CONFIG.ESCAPE_OFFSET
-                      ? zrE >= 0 === ziE >= 0
-                        ? ITERATION_CONFIG.SIGN_SAME_QUADRANT
-                        : ITERATION_CONFIG.SIGN_DIFF_QUADRANT
-                      : ITERATION_CONFIG.SIGN_NOT_ESCAPED
+                if (sy === 0 && sx === 0) {
+                  capturedSign = terminalSign(iter, zrE, ziE, converged)
+                  if (converged) {
+                    zreal[offset] = zrE
+                    zimag[offset] = ziE
+                  }
+                }
               } else {
-                const [si, , sr, si2] = this.juliaIterate(
+                const [si, , sr, si2, converged] = this.juliaIterate(
                   sampleRe,
                   sampleIm,
                   this.max_iter,
                   this.escapeRadius * this.escapeRadius,
                 )
                 totalIter += si
-                if (sy === 0 && sx === 0)
-                  capturedSign =
-                    si >= ITERATION_CONFIG.ESCAPE_OFFSET
-                      ? sr >= 0 === si2 >= 0
-                        ? ITERATION_CONFIG.SIGN_SAME_QUADRANT
-                        : ITERATION_CONFIG.SIGN_DIFF_QUADRANT
-                      : ITERATION_CONFIG.SIGN_NOT_ESCAPED
+                if (sy === 0 && sx === 0) {
+                  capturedSign = terminalSign(si, sr, si2, converged)
+                  if (converged) {
+                    zreal[offset] = sr
+                    zimag[offset] = si2
+                  }
+                }
               }
               sampleCount++
             }
@@ -373,7 +430,7 @@ export class MandelbrotCustom {
             )
         } else {
           if (smooth) {
-            let [iter, zq, zrE, ziE] = this.juliaIterate(re, im, this.max_iter, this.escapeRadius * this.escapeRadius)
+            let [iter, zq, zrE, ziE, converged] = this.juliaIterate(re, im, this.max_iter, this.escapeRadius * this.escapeRadius)
             let nu = 1
             if (iter > ITERATION_CONFIG.MIN_ITER_FOR_SMOOTH && zq > 1) {
               const log_zn = Math.log(zq) / 2
@@ -383,28 +440,18 @@ export class MandelbrotCustom {
             }
             smooth[offset] = Math.floor(ITERATION_CONFIG.SMOOTH_SCALE - ITERATION_CONFIG.SMOOTH_SCALE * nu)
             values[offset] = iter
-            signs[offset] =
-              iter >= ITERATION_CONFIG.ESCAPE_OFFSET
-                ? zrE >= 0 === ziE >= 0
-                  ? ITERATION_CONFIG.SIGN_SAME_QUADRANT
-                  : ITERATION_CONFIG.SIGN_DIFF_QUADRANT
-                : ITERATION_CONFIG.SIGN_NOT_ESCAPED
+            signs[offset] = terminalSign(iter, zrE, ziE, converged)
             zreal[offset] = zrE
             zimag[offset] = ziE
           } else {
-            const [rawIter, _zqE, zrE, ziE] = this.juliaIterate(
+            const [rawIter, _zqE, zrE, ziE, converged] = this.juliaIterate(
               re,
               im,
               this.max_iter,
               this.escapeRadius * this.escapeRadius,
             )
             values[offset] = rawIter
-            signs[offset] =
-              rawIter >= ITERATION_CONFIG.ESCAPE_OFFSET
-                ? zrE >= 0 === ziE >= 0
-                  ? ITERATION_CONFIG.SIGN_SAME_QUADRANT
-                  : ITERATION_CONFIG.SIGN_DIFF_QUADRANT
-                : ITERATION_CONFIG.SIGN_NOT_ESCAPED
+            signs[offset] = terminalSign(rawIter, zrE, ziE, converged)
             zreal[offset] = zrE
             zimag[offset] = ziE
           }
@@ -427,7 +474,7 @@ export class MandelbrotCustom {
             const sampleIm = im + di * offsetY
 
             if (smooth) {
-              let [iter, zq, zrE, ziE] = this.iterate(
+              let [iter, zq, zrE, ziE, converged] = this.iterate(
                 sampleRe,
                 sampleIm,
                 this.max_iter,
@@ -442,28 +489,28 @@ export class MandelbrotCustom {
               }
               totalIter += iter
               totalNu += nu
-              if (sy === 0 && sx === 0)
-                capturedSign =
-                  iter >= ITERATION_CONFIG.ESCAPE_OFFSET
-                    ? zrE >= 0 === ziE >= 0
-                      ? ITERATION_CONFIG.SIGN_SAME_QUADRANT
-                      : ITERATION_CONFIG.SIGN_DIFF_QUADRANT
-                    : ITERATION_CONFIG.SIGN_NOT_ESCAPED
+              if (sy === 0 && sx === 0) {
+                capturedSign = terminalSign(iter, zrE, ziE, converged)
+                if (converged) {
+                  zreal[offset] = zrE
+                  zimag[offset] = ziE
+                }
+              }
             } else {
-              const [si, , sr, si2] = this.iterate(
+              const [si, , sr, si2, converged] = this.iterate(
                 sampleRe,
                 sampleIm,
                 this.max_iter,
                 this.escapeRadius * this.escapeRadius,
               )
               totalIter += si
-              if (sy === 0 && sx === 0)
-                capturedSign =
-                  si >= ITERATION_CONFIG.ESCAPE_OFFSET
-                    ? sr >= 0 === si2 >= 0
-                      ? ITERATION_CONFIG.SIGN_SAME_QUADRANT
-                      : ITERATION_CONFIG.SIGN_DIFF_QUADRANT
-                    : ITERATION_CONFIG.SIGN_NOT_ESCAPED
+              if (sy === 0 && sx === 0) {
+                capturedSign = terminalSign(si, sr, si2, converged)
+                if (converged) {
+                  zreal[offset] = sr
+                  zimag[offset] = si2
+                }
+              }
             }
             sampleCount++
           }
@@ -479,7 +526,7 @@ export class MandelbrotCustom {
       } else {
         // Normal single sample
         if (smooth) {
-          let [iter, zq, zrE, ziE] = this.iterate(re, im, this.max_iter, this.escapeRadius * this.escapeRadius)
+          let [iter, zq, zrE, ziE, converged] = this.iterate(re, im, this.max_iter, this.escapeRadius * this.escapeRadius)
           let nu = 1
           if (iter > ITERATION_CONFIG.MIN_ITER_FOR_SMOOTH && zq > 1) {
             const log_zn = Math.log(zq) / 2
@@ -489,23 +536,13 @@ export class MandelbrotCustom {
           }
           smooth[offset] = Math.floor(ITERATION_CONFIG.SMOOTH_SCALE - ITERATION_CONFIG.SMOOTH_SCALE * nu)
           values[offset] = iter
-          signs[offset] =
-            iter >= ITERATION_CONFIG.ESCAPE_OFFSET
-              ? zrE >= 0 === ziE >= 0
-                ? ITERATION_CONFIG.SIGN_SAME_QUADRANT
-                : ITERATION_CONFIG.SIGN_DIFF_QUADRANT
-              : ITERATION_CONFIG.SIGN_NOT_ESCAPED
+          signs[offset] = terminalSign(iter, zrE, ziE, converged)
           zreal[offset] = zrE
           zimag[offset] = ziE
         } else {
-          const [rawIter, _zqE, zrE, ziE] = this.iterate(re, im, this.max_iter, this.escapeRadius * this.escapeRadius)
+          const [rawIter, _zqE, zrE, ziE, converged] = this.iterate(re, im, this.max_iter, this.escapeRadius * this.escapeRadius)
           values[offset] = rawIter
-          signs[offset] =
-            rawIter >= ITERATION_CONFIG.ESCAPE_OFFSET
-              ? zrE >= 0 === ziE >= 0
-                ? ITERATION_CONFIG.SIGN_SAME_QUADRANT
-                : ITERATION_CONFIG.SIGN_DIFF_QUADRANT
-              : ITERATION_CONFIG.SIGN_NOT_ESCAPED
+          signs[offset] = terminalSign(rawIter, zrE, ziE, converged)
           zreal[offset] = zrE
           zimag[offset] = ziE
         }
@@ -551,6 +588,7 @@ export class MandelbrotCustom {
         return [ITERATION_CONFIG.IN_SET_INDEX, 0, 0, 0]
       }
       const result = this.compiledFunction(zReal, zImag, cReal, cImag, iter, history)
+      if (result[2]) return [iter + ITERATION_CONFIG.ESCAPE_OFFSET, 0, zReal, 0 - zImag, true]
       let r0 = result[0]
       let r1 = result[1]
       if (
@@ -598,6 +636,7 @@ export class MandelbrotCustom {
 
       // Apply the custom iteration function
       const result = this.compiledFunction(zReal, zImag, cReal, cImag, iter, history)
+      if (result[2]) return [iter + ITERATION_CONFIG.ESCAPE_OFFSET, 0, zReal, 0 - zImag, true]
 
       // Normalize result to finite sentinel when GPU uses large finite sentinel
       let r0 = result[0]

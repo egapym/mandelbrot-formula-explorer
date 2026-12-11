@@ -3,7 +3,9 @@
  * @modified
  */
 
+import { isConvergenceIteration } from './customFunctionParser.mjs'
 import { calculatePixelOrbitTrap, TRAP_MODE, TRAP_SHAPE } from './orbitTrap.mjs'
+import { CONVERGED_FLAG } from './sharedCalculations.mjs'
 
 export const DEFAULT_BITMAP_BACKGROUND_COLOR = '#002580'
 const DEFAULT_BITMAP_BACKGROUND_RGB = [0, 37, 128]
@@ -487,7 +489,7 @@ class GridPalette {
     const c1 = this.color1
     const c2 = this.color2
     for (let i = 0; i < values.length; i++) {
-      const s = signs[i]
+      const s = signs[i] & ~CONVERGED_FLAG
       let r, g, b
       if (s === 1) {
         r = c1[0]
@@ -908,6 +910,59 @@ export class CustomOrbitTrapPalette extends OrbitTrapPalette {
 /** UI操作用シングルトン */
 export const CUSTOM_ORBIT_TRAP_PALETTE = new CustomOrbitTrapPalette()
 
+export function getConvergenceSupersampling(component, iterationFunction, supersampling, density = component.density) {
+  if (!supersampling || component.palette.id !== 'convergence' || !isConvergenceIteration(iterationFunction)) return null
+  return { density: Number(density), rotate: Number(component.rotate) }
+}
+
+export function convergenceLight(value) {
+  return 220 / (1 + Math.max(0, value - 1) / 18)
+}
+
+export function convergenceRgb(converged, real, imag, light, rotate) {
+  if (converged) {
+    const hue = Math.atan2(-imag, real) / (2 * Math.PI) + rotate / 360
+    return hslToRgb(hue - Math.floor(hue), 0.82, 0.12 + light / 560)
+  }
+  const gray = Math.round(light * 0.24)
+  return [gray, gray, gray]
+}
+
+class ConvergencePalette extends NormalPalette {
+  constructor() {
+    super()
+    this.id = 'convergence'
+    this.name = 'Convergence Basins'
+    this.inSetColor = [0, 0, 0]
+    this.supportsSmooth = false
+  }
+
+  getColor(value) {
+    const light = convergenceLight(value)
+    return [light, light, light]
+  }
+
+  renderPixels(buffer, _smoothData, values, _smooth, signs, lookup, _withSmooth, real, imag, _otData, rotate) {
+    for (let i = 0; i < values.length; i++) {
+      const offset = i * 4
+      const light = lookup[values[i] * 4] ?? 0
+      const [r, g, b] = convergenceRgb(signs[i] & CONVERGED_FLAG, real[i], imag[i], light, rotate)
+      buffer[offset] = r
+      buffer[offset + 1] = g
+      buffer[offset + 2] = b
+      buffer[offset + 3] = lookup[values[i] * 4 + 3] ?? 255
+    }
+  }
+
+  renderPreview(ctx, width, height, _lookup, rotate) {
+    for (let x = 0; x < width; x++) {
+      const hue = x / width + rotate / 360
+      ctx.fillStyle = `rgb(${hslToRgb(hue - Math.floor(hue), 0.82, 0.5).join(',')})`
+      ctx.fillRect(x, 0, 1, height)
+    }
+  }
+}
+
 export const PALETTES = [
   MANDELBROT,
   BLUE_GOLD,
@@ -922,6 +977,7 @@ export const PALETTES = [
   new InvertedSingleColorPalette('white_black', 'Pure W/B', [0, 0, 0], [255, 255, 255]),
   new StripePalette(),
   new GridPalette(),
+  new ConvergencePalette(),
   CUSTOM_MANDELBROT_PALETTE,
   OT_CROSS_COSINE,
   OT_CROSS_HSL,

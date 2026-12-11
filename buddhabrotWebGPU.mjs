@@ -8,7 +8,7 @@ import { BUDDHA_DEFAULT_BRIGHTNESS, BUDDHA_DEFAULT_GAMMA, BUDDHA_REFERENCE_BRIGH
 
 import { createGpuSamplingPipelines } from './buddhabrotGpuSampling.mjs'
 import { createGpuDensityReadback } from './buddhabrotGpuDensity.mjs'
-import { CUSTOM_FUNCTION_WGSL_HELPERS } from './wgslCompiler.mjs'
+import { compileIterationToWGSL, CONVERGENCE_WGSL, CUSTOM_FUNCTION_WGSL_HELPERS, wgslIterationStep } from './wgslCompiler.mjs'
 import { getBuddhabrotProjection, getBuddhabrotProjectionWGSL } from './buddhabrotProjection.mjs'
 
 let preparedDevice
@@ -242,33 +242,23 @@ export class BuddhabrotWebGPU {
     if (params.iterationFunction) {
       try {
         const parser = await import('./customFunctionParser.mjs')
-        const compiler = await import('./wgslCompiler.mjs')
         historyRequirements = parser.getIterationHistoryRequirements(params.iterationFunction)
         if (!historyRequirements.supportedOnGpu) {
           throw new Error('GPU supports zAt()/zDelay() only with static non-negative integer arguments')
         }
-        const jsExpr = parser.getParsedExpression(params.iterationFunction)
-        // パース済み式を安全な WGSL 式へ変換する
-        let wgslExpr = compiler.jsExprToWGSL_safe(jsExpr)
-        // WGSL で使えない二重アンダースコア識別子を置き換える
-        if (/\b__\w+/.test(wgslExpr)) {
-          console.warn('buddhabrotWebGPU: replacing double-underscore identifiers in custom WGSL expression')
-          wgslExpr = wgslExpr.replace(/\b__([A-Za-z0-9_]+)/g, '_$1')
-        }
-        if (wgslExpr && wgslExpr.length > 0) {
-          customWGSLIteration = wgslExpr
-          customIterationSupported = true
-        }
+        customWGSLIteration = compileIterationToWGSL(params.iterationFunction)
+        customIterationSupported = true
       } catch (e) {
         console.warn('buddhabrotWebGPU: custom iteration -> WGSL compile failed:', e?.message ? e.message : e)
         customWGSLIteration = null
+        customIterationSupported = false
       }
     }
     // カスタム式が無ければ既定の Mandelbrot 式を使う。
     // これで標準とカスタムの両方を同じカーネル生成経路で扱える。
     if (!customWGSLIteration) {
       // 現在の z と c から次の z を求める式
-      customWGSLIteration = `vec2<f32>(z.x * z.x - z.y * z.y + c.x, 2.0 * z.x * z.y + c.y)`
+      customWGSLIteration = { step: 'vec2<f32>(z.x * z.x - z.y * z.y + c.x, 2.0 * z.x * z.y + c.y)' }
     }
 
     const historyDeclarations = [
@@ -345,7 +335,8 @@ ${historyInitialize}
       // 一度一時変数へ入れてから妥当性を確認する
       let n = f32(iter);
 ${historyBefore('iter')}
-      let _tmp_iter = ${customWGSLIteration};
+      ${wgslIterationStep(customWGSLIteration, '_tmp_iter')}
+      ${customWGSLIteration.seed ? 'if (converged) { escaped = true; break; }' : ''}
 ${historyAfter('iter')}
       let zzq = dot(_tmp_iter, _tmp_iter);
       // Negated <= catches NaN as well as a point outside the escape radius.
@@ -426,6 +417,7 @@ fn gradientContribution(bi: u32, frac: f32) -> vec4<u32> {
 ` : ''}
 
 ${CUSTOM_FUNCTION_WGSL_HELPERS}
+${customWGSLIteration.seed ? CONVERGENCE_WGSL : ''}
 
 fn mixSampleWord(input: u32) -> u32 {
   var value = (input ^ (input >> 16u)) * 0x21f0aaadu;
@@ -542,7 +534,7 @@ ${historyReset}
       // 一時変数へ評価してから妥当性を確認する
       let n = f32(oi);
 ${historyBefore('oi')}
-      let _tmp_iter = ${customWGSLIteration};
+      ${wgslIterationStep(customWGSLIteration, '_tmp_iter')}
 ${historyAfter('oi')}
       let zzq2 = dot(_tmp_iter, _tmp_iter);
       if (!(zzq2 <= escapeRadiusSquared)${componentLimit('_tmp_iter')}) {

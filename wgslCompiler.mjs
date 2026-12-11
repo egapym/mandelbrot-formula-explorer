@@ -5,6 +5,7 @@
  */
 
 import { COMPLEX_FACTORIAL_WGSL } from './complexFactorial.mjs'
+import { getParsedIteration } from './customFunctionParser.mjs'
 
 // ============================================================================
 // 定数
@@ -1744,8 +1745,7 @@ export function jsExprToWGSL_ast(expr) {
       if (/^(?:vec2<f32>|select|complexZeta|complexFactorial)\s*\(/.test(expr)) {
         wgsl = expr
       } else {
-        const x = expr || '0.0'
-        wgsl = `vec2<f32>(${x}, 0.0)`
+        wgsl = `vec2<f32>(${expr || '0.0'})`
       }
     }
   } else if (wgslObj && typeof wgslObj === 'object' && wgslObj.kind === 'scalar') {
@@ -2181,6 +2181,44 @@ export function jsExprToWGSL_safe(expr) {
     s = s.replace(/\bzReal\b/g, 'z.x').replace(/\bzImag\b/g, 'z.y')
   }
   return ensureVec2Wrapper(s)
+}
+
+export function compileIterationToWGSL(formula) {
+  const iteration = getParsedIteration(formula)
+  return Object.fromEntries(Object.entries(iteration).map(([key, expression]) => [
+    key,
+    jsExprToWGSL_safe(expression)
+      .replace(/\b__([A-Za-z0-9_]+)/g, '_$1')
+      .replace(/\+\s*-/g, '-')
+      .replace(/-\s*-/g, '+'),
+  ]))
+}
+
+// スケーリングしてからノルムを比較し、二乗時の桁あふれやアンダーフローを避ける。
+export const CONVERGENCE_WGSL = `
+fn withinTolerance(residual: vec2<f32>, tolerance: vec2<f32>) -> bool {
+  if (!all(abs(residual) <= vec2<f32>(3.402823466e38)) ||
+      !all(abs(tolerance) <= vec2<f32>(3.402823466e38))) { return false; }
+  let scale = max(max(abs(residual.x), abs(residual.y)), max(abs(tolerance.x), abs(tolerance.y)));
+  if (scale == 0.0) { return true; }
+  let a = residual / vec2<f32>(scale);
+  let b = tolerance / vec2<f32>(scale);
+  return dot(a, a) <= dot(b, b);
+}
+`
+
+export function wgslIterationStep(iteration, name) {
+  if (!iteration.seed) return `let ${name} = ${iteration.step};`
+  return `
+    var ${name} = z;
+    var converged = false;
+    if (n == 0.0) {
+      ${name} = ${iteration.seed};
+    } else {
+      converged = withinTolerance(${iteration.residual}, ${iteration.tolerance});
+      if (!converged) { ${name} = ${iteration.step}; }
+    }
+  `
 }
 
 // 一時的なデバッグ用ヘルパー

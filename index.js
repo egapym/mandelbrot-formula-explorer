@@ -19,7 +19,7 @@ import {
   BUDDHA_PALETTES, CUSTOM_BUDDHA_PALETTE, DEFAULT_BUDDHA_COLORS,
   buildBuddhaStops, getBuddhaPalette, setCustomBuddhaColors,
 } from './buddhaPalettes.mjs'
-import { compileIterationFunction, getIterationHistoryRequirements, getParsedExpression, usesIterationHistory } from './customFunctionParser.mjs'
+import { compileIterationFunction, getIterationHistoryRequirements, getParsedIteration, isConvergenceIteration, usesIterationHistory } from './customFunctionParser.mjs'
 import { readSettingsControls, writeSettingsControls, encodeSettings, decodePermalinkSettings } from './settingsState.mjs'
 import { trackSiteEvent } from './site-analytics.mjs'
 import * as favorites from './favorites.js'
@@ -31,7 +31,7 @@ import { TRAP_MODE, TRAP_SHAPE } from './orbitTrap.mjs'
 import { OrbitTrapWebGPU } from './orbitTrapBitmapWebGPU.mjs'
 import * as palette from './palette.js'
 import { BAILOUT_SMOOTH, mandelbrot_high_precision } from './sharedCalculations.mjs'
-import { jsExprToWGSL_safe } from './wgslCompiler.mjs'
+import { compileIterationToWGSL } from './wgslCompiler.mjs'
 import { WorkerContext } from './workerContext.mjs'
 import { createWorkerFrom } from './workerLoader.mjs'
 
@@ -458,8 +458,8 @@ function applyEmbeddedInitialZoomCorrection(zoom) {
   return normalizedZoom.multiply(fxp.fromNumber(getEmbeddedInitialZoomFactor(), scale))
 }
 
-function getInitialFractalZoom(scale = 60) {
-  return applyEmbeddedInitialZoomCorrection(fxp.fromNumber(1, scale))
+function getInitialFractalZoom(scale = 60, zoom = 1) {
+  return applyEmbeddedInitialZoomCorrection(fxp.fromNumber(zoom, scale))
 }
 
 // ============================================================================
@@ -966,7 +966,7 @@ class Mandelbrot {
       this.paletteComponent.exp,
       this.max_iter,
     )
-    renderPalette(this.palette, this.paletteComponent.palette)
+    renderPalette(this.palette, this.paletteComponent.palette, this.paletteComponent.rotate)
     if (hadAnimation && redraw) {
       this.render(true)
       return
@@ -980,8 +980,10 @@ class Mandelbrot {
       const newTrapKey = _trapSpecKey(newTrapSpec)
       const useOrbitTrapGpu = this._canUseOrbitTrapGpu()
       const newOrbitTrapGpuRenderKey = useOrbitTrapGpu ? _orbitTrapGpuRenderKey(paletteObj) : null
+      const convergence = palette.getConvergenceSupersampling(this.paletteComponent, this.iterationFunction, this.renderSupersampling)
+      const convergenceChanged = JSON.stringify(convergence) !== JSON.stringify(this._convergenceSupersampling ?? null)
       if (
-        newTrapKey !== this._lastTrapSpecKey ||
+        convergenceChanged || newTrapKey !== this._lastTrapSpecKey ||
         newOrbitTrapGpuRenderKey !== this._lastOrbitTrapGpuRenderKey
       ) {
         this.render(true)
@@ -989,10 +991,10 @@ class Mandelbrot {
       }
       // Full GPU coloring does not keep CPU otData in sync, so avoid repainting
       // the current RGBA frame through the CPU palette path.
-      if (useOrbitTrapGpu) return
+      if (useOrbitTrapGpu || convergence) return
       const lastScreenNr = this.jobLevel < 1 ? this.offscreens.length : this.jobLevel - 1
       for (let screenNr = 0; screenNr <= lastScreenNr; screenNr++) {
-        this.offscreens[screenNr]?.render(this.palette, this.max_iter, this.smooth, this.paletteComponent.palette)
+        this.offscreens[screenNr]?.render(this.palette, this.max_iter, this.smooth, this.paletteComponent.palette, this.paletteComponent.rotate)
       }
     }
   }
@@ -1117,7 +1119,7 @@ class Mandelbrot {
       // z0 入力を先に読み、全 CPU タスクで使うハッシュへ反映する
       const z0Real = document.getElementById('z0-real') ? parseFloat(document.getElementById('z0-real').value) || 0 : 0
       const z0Imag = document.getElementById('z0-imag') ? parseFloat(document.getElementById('z0-imag').value) || 0 : 0
-      const paramHash = `${this.max_iter}-${this.smooth}-${this.renderSupersampling}-${this.fractalType}-${this.iterationFunction}-${this.escapeRadius}-${z0Real}-${z0Imag}`
+      const paramHash = `${this.max_iter}-${this.smooth}-${this.renderSupersampling}-${this.fractalType}-${this.iterationFunction}-${this.escapeRadius}-${z0Real}-${z0Imag}-${JSON.stringify(this._convergenceSupersampling)}`
 
       const frameTopLeft = this.canvas2complex(0, 0)
       // 幅や高さがピクセルサイズで割り切れない場合に備えて切り上げる
@@ -1160,6 +1162,7 @@ class Mandelbrot {
               this.paletteComponent.palette.supportsSmooth !== false,
             smooth: this.smooth,
             supersampling: screen.scale === 1 ? this.renderSupersampling : 0, // Only on final pass
+            convergenceSupersampling: screen.scale === 1 ? this._convergenceSupersampling : null,
             maxIter: this.max_iter,
             precision: this.precision,
             requiredPrecision: this.requiredPrecision,
@@ -1270,6 +1273,10 @@ class Mandelbrot {
     const offscreen = this.offscreens[this.jobLevel]
     for (let row = 0; row < task.h; row++) {
       const offset = (task.yOffset + row) * offscreen.buffer.width + task.xOffset
+      if (answer.rgba) {
+        offscreen.buffer.data.set(answer.rgba.subarray(row * task.w * 4, (row + 1) * task.w * 4), offset * 4)
+        continue
+      }
       offscreen.values.set(answer.values.subarray(row * task.w, (row + 1) * task.w), offset)
       if (this.smooth) {
         offscreen.smooth.set(answer.smooth.subarray(row * task.w, (row + 1) * task.w), offset)
@@ -1291,7 +1298,8 @@ class Mandelbrot {
 
     this.tasksLeft--
     if (this.tasksLeft === 0) {
-      offscreen.render(this.palette, this.max_iter, this.smooth, this.paletteComponent.palette)
+      if (answer.rgba) offscreen.renderRgba()
+      else offscreen.render(this.palette, this.max_iter, this.smooth, this.paletteComponent.palette, this.paletteComponent.rotate)
       // この段階の CPU 描画が成功したら、必要に応じてエラー表示を消す
       // ただしワーカー側でエラーが出ている間は勝手に消さない
       if (!iterationFunctionHasError) setIterationFunctionLabelError(false)
@@ -1432,7 +1440,7 @@ class Mandelbrot {
     // z0 を UI から取得する
     const z0Real = document.getElementById('z0-real') ? parseFloat(document.getElementById('z0-real').value) || 0 : 0
     const z0Imag = document.getElementById('z0-imag') ? parseFloat(document.getElementById('z0-imag').value) || 0 : 0
-    const paramHash = `${this.max_iter}-${this.smooth}-${this.renderSupersampling}-${this.fractalType}-${this.iterationFunction}-${this.escapeRadius}-${z0Real}-${z0Imag}`
+    const paramHash = `${this.max_iter}-${this.smooth}-${this.renderSupersampling}-${this.fractalType}-${this.iterationFunction}-${this.escapeRadius}-${z0Real}-${z0Imag}-${JSON.stringify(this._convergenceSupersampling)}`
 
     const task = {
       type: 'task',
@@ -1462,8 +1470,8 @@ class Mandelbrot {
       z0: [z0Real, z0Imag],
       escapeRadius: this.escapeRadius,
       animationQuick: this.currentInteractionGpuRedraw,
-      // Signs remain cached for palette changes; escape z is unused by current palettes.
-      readEscapeZ: false,
+      readEscapeZ: isConvergenceIteration(this.iterationFunction),
+      convergenceSupersampling: this._convergenceSupersampling,
     }
     this.activeGpuViewRevision = task.viewRevision
     this.mandelbrotCustomGpu.process(task)
@@ -1546,7 +1554,7 @@ class Mandelbrot {
       this.progress.update(progress)
     }
 
-    screen.render(this.palette, this.max_iter, this.smooth, this.paletteComponent.palette)
+    screen.render(this.palette, this.max_iter, this.smooth, this.paletteComponent.palette, this.paletteComponent.rotate)
     reapplyPendingInteractiveTransform()
 
     if (
@@ -1577,6 +1585,9 @@ class Mandelbrot {
     this.jobStartTime = Date.now()
     this.permalinkUpdated = false
     // The new frame may have come from a permalink or another direct redraw.
+    this._convergenceSupersampling = palette.getConvergenceSupersampling(
+      this.paletteComponent, this.iterationFunction, this.renderSupersampling,
+    )
     this._lastTrapSpecKey = _trapSpecKey(this.paletteComponent.palette.trapSpec)
     this._lastOrbitTrapGpuRenderKey = null
     this.currentInteractionGpuRedraw = !!this.interactiveGpuRedraw
@@ -1717,14 +1728,16 @@ class JuliaRenderer {
     const newTrapKey = _trapSpecKey(newTrapSpec)
     const useOrbitTrapGpu = this._canUseOrbitTrapGpu()
     const newOrbitTrapGpuRenderKey = useOrbitTrapGpu ? _orbitTrapGpuRenderKey(paletteObj) : null
+    const convergence = palette.getConvergenceSupersampling(this.paletteComponent, this.iterationFunction, this.supersampling)
+    const convergenceChanged = JSON.stringify(convergence) !== JSON.stringify(this._convergenceSupersampling ?? null)
     if (
-      newTrapKey !== this._lastTrapSpecKey ||
+      convergenceChanged || newTrapKey !== this._lastTrapSpecKey ||
       newOrbitTrapGpuRenderKey !== this._lastOrbitTrapGpuRenderKey
     ) {
       this.render()
       return
     }
-    if (useOrbitTrapGpu) return
+    if (useOrbitTrapGpu || convergence) return
     // GPU 描画では jobLevel が最終 offscreen を指したまま完了する。
     // CPU と同じ jobLevel - 1 にすると、表示中の最終フレームが再着色されない。
     const lastScreenNr = this._canUseGpu()
@@ -1733,7 +1746,7 @@ class JuliaRenderer {
         ? this.offscreens.length - 1
         : this.jobLevel - 1
     for (let i = 0; i <= lastScreenNr; i++) {
-      this.offscreens[i]?.render(this.palette, this.max_iter, this.smooth, this.paletteComponent.palette)
+      this.offscreens[i]?.render(this.palette, this.max_iter, this.smooth, this.paletteComponent.palette, this.paletteComponent.rotate)
     }
   }
 
@@ -1927,7 +1940,7 @@ class JuliaRenderer {
           // CPU 側で使えるよう z0 をワーカーへ渡す
           z0Real: z0Real,
           z0Imag: z0Imag,
-          paramHash: `julia-${this.max_iter}-${this.smooth}-${this.supersampling}-${this.fractalType}-${this.iterationFunction}-${this.juliaCRe}-${this.juliaCIm}-${this.escapeRadius}-${z0Real}-${z0Imag}`,
+          paramHash: `julia-${this.max_iter}-${this.smooth}-${this.supersampling}-${this.fractalType}-${this.iterationFunction}-${this.juliaCRe}-${this.juliaCIm}-${this.escapeRadius}-${z0Real}-${z0Imag}-${JSON.stringify(this._convergenceSupersampling)}`,
           resetCaches: false,
           skipTopLeft:
             this.jobLevel > 0 &&
@@ -1935,6 +1948,7 @@ class JuliaRenderer {
             this.paletteComponent.palette.supportsSmooth !== false,
           smooth: this.smooth,
           supersampling: screen.scale === 1 ? this.supersampling : 0,
+          convergenceSupersampling: screen.scale === 1 ? this._convergenceSupersampling : null,
           maxIter: this.max_iter,
           precision: this.precision,
           requiredPrecision: 64,
@@ -2039,7 +2053,7 @@ class JuliaRenderer {
       frameHeight: h,
       frameTopLeft,
       frameBottomRight,
-      paramHash: `julia-gpu-${this.max_iter}-${this.smooth}-${this.supersampling}-${this.fractalType}-${this.iterationFunction}-${this.juliaCRe}-${this.juliaCIm}-${this.escapeRadius}-${z0Real}-${z0Imag}`,
+      paramHash: `julia-gpu-${this.max_iter}-${this.smooth}-${this.supersampling}-${this.fractalType}-${this.iterationFunction}-${this.juliaCRe}-${this.juliaCIm}-${this.escapeRadius}-${z0Real}-${z0Imag}-${JSON.stringify(this._convergenceSupersampling)}`,
       resetCaches: false,
       skipTopLeft: false,
       smooth: this.smooth,
@@ -2053,7 +2067,8 @@ class JuliaRenderer {
       iterationFunction: this.iterationFunction,
       z0: [z0Real, z0Imag],
       escapeRadius: this.escapeRadius,
-      readEscapeZ: false,
+      readEscapeZ: isConvergenceIteration(this.iterationFunction),
+      convergenceSupersampling: this._convergenceSupersampling,
     }
     this.juliaGpu.process(task)
   }
@@ -2065,6 +2080,10 @@ class JuliaRenderer {
     if (!offscreen) return
     for (let row = 0; row < task.h; row++) {
       const offset = (task.yOffset + row) * offscreen.buffer.width + task.xOffset
+      if (answer.rgba) {
+        offscreen.buffer.data.set(answer.rgba.subarray(row * task.w * 4, (row + 1) * task.w * 4), offset * 4)
+        continue
+      }
       offscreen.values.set(answer.values.subarray(row * task.w, (row + 1) * task.w), offset)
       if (this.smooth && answer.smooth) {
         offscreen.smooth.set(answer.smooth.subarray(row * task.w, (row + 1) * task.w), offset)
@@ -2086,7 +2105,8 @@ class JuliaRenderer {
     this.tasksLeft--
     if (this.progress) this.progress.update()
     if (this.tasksLeft === 0) {
-      offscreen.render(this.palette, this.max_iter, this.smooth, this.paletteComponent.palette)
+      if (answer.rgba) offscreen.renderRgba()
+      else offscreen.render(this.palette, this.max_iter, this.smooth, this.paletteComponent.palette, this.paletteComponent.rotate)
       this.startNextJob()
     }
   }
@@ -2130,7 +2150,7 @@ class JuliaRenderer {
       else this.progress.update(Math.round((this.progress.tasks - this.progress.done) / 2))
     }
 
-    offscreen.render(this.palette, this.max_iter, this.smooth, this.paletteComponent.palette)
+    offscreen.render(this.palette, this.max_iter, this.smooth, this.paletteComponent.palette, this.paletteComponent.rotate)
   }
 
   async render() {
@@ -2142,6 +2162,9 @@ class JuliaRenderer {
     this.taskqueue.length = 0
     this.jobId++
     this.jobLevel = -1
+    this._convergenceSupersampling = palette.getConvergenceSupersampling(
+      this.paletteComponent, this.iterationFunction, this.supersampling,
+    )
     this._lastTrapSpecKey = _trapSpecKey(this.paletteComponent.palette.trapSpec)
     this._lastOrbitTrapGpuRenderKey = null
     this.startNextJob()
@@ -2177,7 +2200,7 @@ class Offscreen {
   }
 
   renderRgba(rgba) {
-    this.buffer.data.set(rgba)
+    if (rgba) this.buffer.data.set(rgba)
     this.offscreencontext.putImageData(this.buffer, 0, 0)
     this.maincontext.imageSmoothingEnabled = false
     this.maincontext.drawImage(
@@ -2189,7 +2212,7 @@ class Offscreen {
     )
   }
 
-  render(palette, _max_iter, withSmooth, paletteObj = null) {
+  render(palette, _max_iter, withSmooth, paletteObj = null, rotate = 0) {
     const bufferData = this.buffer.data // Uint8ClampedArray
     const smoothData = this.smoothbuffer.data // Uint8ClampedArray
     const values = this.values // Int32Array
@@ -2209,6 +2232,7 @@ class Offscreen {
         this.zreal,
         this.zimag,
         this.otData,
+        rotate,
       )
     } else {
       // paletteObj がない場合は lookup buffer を直接使う
@@ -2381,7 +2405,7 @@ class ProgressMonitor {
   }
 }
 
-function renderPalette(palette, paletteObj) {
+function renderPalette(palette, paletteObj, rotate = 0) {
   const ctx = paletteCanvasElement.getContext('2d')
   const width = paletteCanvasElement.offsetWidth
   const height = paletteCanvasElement.offsetHeight
@@ -2390,7 +2414,7 @@ function renderPalette(palette, paletteObj) {
 
   // プレビュー描画もパレットオブジェクト側へ委譲する
   if (paletteObj) {
-    paletteObj.renderPreview(ctx, width, height, palette)
+    paletteObj.renderPreview(ctx, width, height, palette, rotate)
     return
   }
 
@@ -7188,9 +7212,9 @@ function _computeOrbitPoints(z0r, z0i, cr, ci, iterFn, _complexToScreen, maxIter
     escaped = !Number.isFinite(zr) || !Number.isFinite(zi) ||
       Math.abs(zr) >= 1e20 || Math.abs(zi) >= 1e20 || zr * zr + zi * zi > bailout
   for (let iter = 0; !escaped && iter < maxIter; iter++) {
-    let nzr, nzi
+    let nzr, nzi, converged
     try {
-      ;[nzr, nzi] = iterFn(zr, zi, cr, ci, iter, history)
+      ;[nzr, nzi, converged] = iterFn(zr, zi, cr, ci, iter, history)
     } catch (_e) {
       escaped = true
       break
@@ -7200,6 +7224,7 @@ function _computeOrbitPoints(z0r, z0i, cr, ci, iterFn, _complexToScreen, maxIter
       escaped = true
       break
     }
+    if (converged) break
     zr = nzr
     zi = nzi
     // ① bailout 超過で脱出（描画側の while 終了条件と同じ）
@@ -9415,6 +9440,10 @@ function initListeners() {
         fractal.label = preset?.label ? preset.label : preset.expr
         fractal.iterationFunction = expr
         fractal.dataPresetIndex = event.target.value
+        if (preset.palette && paletteComponent.palette.id === 'mandelbrot') {
+          paletteComponent.setPalette(palette.getPalette(preset.palette))
+          fractal.initPallete(false)
+        }
 
         // custom 以外のプリセット、またはプリセットで反復式を置き換えたときは、
         // 反復式エラー表示を消す。
@@ -9457,7 +9486,7 @@ function initListeners() {
     }
 
     // フラクタル種別変更時は既定の表示へ戻す
-    fractal.setZoom(getInitialFractalZoom(fractal.precision))
+    fractal.setZoom(getInitialFractalZoom(fractal.precision, p?.zoom))
     // 描画タスクには種別と反復式が含まれ、redraw() が前のジョブを取り消す。
     // ここで Worker を作り直す必要はないため、読み込み済みの Worker を使い回す。
     _clearPinnedOrbits()
@@ -9487,8 +9516,7 @@ function initListeners() {
       const currVal = DOM.iterationFunctionInput ? DOM.iterationFunctionInput.value : ''
       let validationError = null
       try {
-        const jsExpr = getParsedExpression(currVal)
-        jsExprToWGSL_safe(jsExpr)
+        compileIterationToWGSL(currVal)
       } catch (err) {
         validationError = err
       }
@@ -9541,8 +9569,7 @@ function initListeners() {
     // クライアント側で式を検証する。
     let validationError = null
     try {
-      const jsExpr = getParsedExpression(value)
-      jsExprToWGSL_safe(jsExpr)
+      compileIterationToWGSL(value)
     } catch (e) {
       validationError = e
     }
@@ -10359,10 +10386,10 @@ function reset() {
     fractal.z0Imag = initialZ0Imag
     DOM.z0Real.value = String(initialZ0Real)
     DOM.z0Imag.value = String(initialZ0Imag)
-    fractal.setZoom(getInitialFractalZoom(fractal.precision))
+    fractal.setZoom(getInitialFractalZoom(fractal.precision, selectedPreset?.zoom))
     fractal.setCenter([fxp.fromNumber(selectedPreset?.coordX ?? 0),
       fxp.fromNumber(-(selectedPreset?.coordY ?? 0))])
-    paletteComponent.setPalette(palette.getPalette('mandelbrot'))
+    paletteComponent.setPalette(palette.getPalette(selectedPreset?.palette ?? 'mandelbrot'))
     paletteComponent.setDensity(1)
     paletteComponent.setRotate(0)
     const custom = palette.CUSTOM_ORBIT_TRAP_PALETTE
@@ -10407,14 +10434,12 @@ function resetPosition() {
   }
   buddhaActive = false
 
-  // zoom を初期値に戻す
-  fractal.setZoom(getInitialFractalZoom(fractal.precision))
-
   // 現在のフラクタル種別に応じた初期中心座標を求める
   const fractalTypeSelect = document.getElementById('fractalType')
   const val = fractalTypeSelect?.value || ''
   const presetIndex = parseInt(val.split(':')[1], 10)
   const preset = functionPresets[presetIndex]
+  fractal.setZoom(getInitialFractalZoom(fractal.precision, preset?.zoom))
   fractal.setCenter([fxp.fromNumber(preset?.coordX ?? 0), fxp.fromNumber(-(preset?.coordY ?? 0))])
 
   // 保存済み画像は現在の状態と合わないため破棄する
@@ -10950,7 +10975,7 @@ function initFromParams(params) {
   try {
     const p = decodePermalinkSettings(params)
     const normalizedFractalParams = normalizeFractalTypeParams(p)
-    getParsedExpression(normalizedFractalParams.iterationFunction)
+    getParsedIteration(normalizedFractalParams.iterationFunction)
     applyingSettings = true
     fractal.setZoom(applyEmbeddedInitialZoomCorrection(fxp.fromJSON(p.zoom)))
     fractal.setCenter(p.center.map(fxp.fromJSON))

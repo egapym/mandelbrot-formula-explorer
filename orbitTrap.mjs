@@ -188,6 +188,7 @@ export function calculatePixelOrbitTrap(cr, ci, z0r, z0i, iterFn, maxIter, trapS
 
   for (let i = 0; i < maxIter; i++) {
     const res = iterFn(zr, zi, cr, ci, i, history)
+    if (res[2]) break
     let nr = res[0]
     let ni = res[1]
     // 数値が無限 / NaN になった場合はセンチネル値で置換
@@ -450,6 +451,7 @@ function _computeTIA(cr, ci, z0r, z0i, iterFn, maxIter) {
 
   for (let i = 0; i < maxIter; i++) {
     const res = iterFn(zr, zi, cr, ci, i, history)
+    if (res[2]) break
     let nr = res[0]
     let ni = res[1]
     if (!Number.isFinite(nr) || !Number.isFinite(ni)) {

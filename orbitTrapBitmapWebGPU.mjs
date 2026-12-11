@@ -6,13 +6,12 @@
  * and source of truth.
  */
 
-import { getParsedExpression } from './customFunctionParser.mjs'
 import { TRAP_MODE, TRAP_SHAPE } from './orbitTrap.mjs'
 import {
   COLOR_PATTERN, DEFAULT_ORBIT_TRAP_CYCLES, DEFAULT_ORBIT_TRAP_PATTERN_COLORS, rgbToHsl,
 } from './palette.js'
 import { BAILOUT_SMOOTH } from './sharedCalculations.mjs'
-import { CUSTOM_FUNCTION_WGSL_HELPERS, jsExprToWGSL_safe } from './wgslCompiler.mjs'
+import { compileIterationToWGSL, CONVERGENCE_WGSL, CUSTOM_FUNCTION_WGSL_HELPERS, wgslIterationStep } from './wgslCompiler.mjs'
 
 const WORKGROUP_SIZE_X = 16
 const WORKGROUP_SIZE_Y = 8
@@ -86,16 +85,6 @@ function _createPackedBitmap(bitmapData, width, height) {
     packed[i] = _packRgba(bitmapData[src], bitmapData[src + 1], bitmapData[src + 2], bitmapData[src + 3])
   }
   return packed
-}
-
-function _customIterationToWGSL(iterationFunction) {
-  let wgsl = jsExprToWGSL_safe(getParsedExpression(iterationFunction || 'z*z + c'))
-  if (/\b__\w+/.test(wgsl)) {
-    wgsl = wgsl.replace(/\b__([A-Za-z0-9_]+)/g, '_$1')
-  }
-  wgsl = wgsl.replace(/\+\s*-/g, '-')
-  wgsl = wgsl.replace(/-\s*-/g, '+')
-  return wgsl
 }
 
 export class OrbitTrapWebGPU {
@@ -203,11 +192,11 @@ export class OrbitTrapWebGPU {
 
     const trapSpec = task.trapSpec
 
-    const iterationExpr =
+    const iteration =
       task.fractalType === 'custom' || task.fractalType === 'julia-custom'
-        ? _customIterationToWGSL(task.iterationFunction)
-        : 'vec2<f32>(z.x * z.x - z.y * z.y + c.x, 2.0 * z.x * z.y + c.y)'
-    const pipeline = await this._getPipeline(device, iterationExpr)
+        ? compileIterationToWGSL(task.iterationFunction || 'z*z + c')
+        : { step: 'vec2<f32>(z.x * z.x - z.y * z.y + c.x, 2.0 * z.x * z.y + c.y)' }
+    const pipeline = await this._getPipeline(device, iteration)
     const bitmapBuffer = this._ensureBitmapBuffer(device, trapSpec)
     const resources = this._ensureOutputResources(device, task.w, task.h, bitmapBuffer)
 
@@ -453,13 +442,13 @@ export class OrbitTrapWebGPU {
     this.bindGroupKey = null
   }
 
-  async _getPipeline(device, iterationExpr) {
-    const key = iterationExpr
+  async _getPipeline(device, iteration) {
+    const key = JSON.stringify(iteration)
     if (this.pipeline && this.pipelineKey === key) return this.pipeline
 
     const module = device.createShaderModule({
       label: 'orbit trap bitmap color shader',
-      code: this._shaderCode(iterationExpr),
+      code: this._shaderCode(iteration),
     })
 
     try {
@@ -492,7 +481,12 @@ export class OrbitTrapWebGPU {
     return this.pipeline
   }
 
-  _shaderCode(iterationExpr) {
+  _shaderCode(iteration) {
+    const nextTrapPoint = iteration.seed
+      ? `let next = safeNext(z, c, f32(i));
+    if (next.z != 0.0) { break; }
+    z = next.xy;`
+      : 'z = safeNext(z, c, f32(i));'
     return `
 struct Spec {
   dims: vec4<u32>,
@@ -513,6 +507,7 @@ struct Spec {
 @group(0) @binding(2) var<storage, read> bitmapPixels: array<u32>;
 
 ${CUSTOM_FUNCTION_WGSL_HELPERS}
+${iteration.seed ? CONVERGENCE_WGSL : ''}
 
 fn packRgba(r: u32, g: u32, b: u32, a: u32) -> u32 {
   return (a << 24u) | (b << 16u) | (g << 8u) | r;
@@ -558,11 +553,12 @@ fn hslToRgb(h: f32, s: f32, l: f32) -> u32 {
   return packRgba(toByte(r), toByte(g), toByte(b), 255u);
 }
 
-fn safeNext(z: vec2<f32>, c: vec2<f32>, n: f32) -> vec2<f32> {
-  let z_next = ${iterationExpr};
+fn safeNext(z: vec2<f32>, c: vec2<f32>, n: f32) -> ${iteration.seed ? 'vec3<f32>' : 'vec2<f32>'} {
+  ${wgslIterationStep(iteration, 'z_next')}
   let valid = (z_next.x == z_next.x) && (z_next.y == z_next.y) &&
     abs(z_next.x) < ${MAX_VALID_VALUE_WGSL} && abs(z_next.y) < ${MAX_VALID_VALUE_WGSL};
-  return select(vec2<f32>(${MAX_VALID_VALUE_WGSL}, 0.0), z_next, valid);
+  let next = select(vec2<f32>(${MAX_VALID_VALUE_WGSL}, 0.0), z_next, valid);
+  return ${iteration.seed ? 'vec3<f32>(next, select(0.0, 1.0, converged))' : 'next'};
 }
 
 struct Ds {
@@ -687,7 +683,10 @@ fn computeIterValue(zInit: vec2<f32>, c: vec2<f32>) -> f32 {
     if (spec.extra.w == 1u && iter == i32(spec.dims.z)) {
       return 2.0;
     }
-    z = safeNext(z, c, f32(iter));
+    ${iteration.seed ? `
+    let next = safeNext(z, c, f32(iter));
+    if (next.z != 0.0) { return f32(iter + 4); }
+    z = next.xy;` : 'z = safeNext(z, c, f32(iter));'}
     if (spec.extra.w == 0u && iter - 1 == i32(spec.dims.z)) {
       return 2.0;
     }
@@ -799,7 +798,7 @@ fn computeTrapValue(zInit: vec2<f32>, c: vec2<f32>) -> f32 {
   var capturedResult = 0.0;
 
   for (var i = 0u; i < spec.dims.z; i = i + 1u) {
-    z = safeNext(z, c, f32(i));
+    ${nextTrapPoint}
 
     let dx = z.x - spec.trap0.z;
     let dy = z.y - spec.trap0.w;
@@ -1153,7 +1152,7 @@ fn computeTiaValue(zInit: vec2<f32>, c: vec2<f32>) -> f32 {
   var escaped = false;
 
   for (var i = 0u; i < spec.dims.z; i = i + 1u) {
-    z = safeNext(z, c, f32(i));
+    ${nextTrapPoint}
     var zq = dot(z, z);
     if (!(zq == zq) || zq > 3e38) {
       zq = 3e38;

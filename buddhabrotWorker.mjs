@@ -512,6 +512,11 @@ async function runSampling(opts) {
         if (compiledIter) {
           try {
             const res = compiledIter(zx, zy, cr, ci, iter, history)
+            if (res[2]) {
+              // 収束した軌道を Buddhabrot に集計し、終点の重複は加えない。
+              escaped = true
+              break
+            }
             x2 = Number(res[0])
             y2 = Number(res[1])
           } catch (_e) {

@@ -5,6 +5,9 @@
 
 import * as fxp from './fxp.mjs'
 
+// signs の下位ビットは終点の象限を保持する。
+export const CONVERGED_FLAG = 4
+
 /**
  * スムーズカラーリング用の bailout 値です。
  * 反復回数補間の式に使うため、やや大きめの値を使います。

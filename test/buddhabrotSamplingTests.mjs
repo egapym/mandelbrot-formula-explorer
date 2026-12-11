@@ -115,6 +115,9 @@ assert.deepEqual(range({ iterationFunction: 'z*z + c*i + 2', escapeRadius: 8 }),
 assert.deepEqual(range({ iterationFunction: 'z*z+c', z0Real: 1, z0Imag: 2 }), {
   samplingCenter: { x: 3, y: -4 }, samplingZoom: 0.5, samplingRadius: 4,
 })
+assert.deepEqual(range({ iterationFunction: 'converge(z+2*c, z/2, z, 1e-4)', z0Real: 2 }), {
+  samplingCenter: { x: -1, y: 0 }, samplingZoom: 1, samplingRadius: 2,
+})
 assert.equal(range({ iterationFunction: 'zDelay(1)+c' }).samplingRadius, 4)
 for (const iterationFunction of ['sin(c)+z', 'c*c+z', 'z*c+1', 'z*z+c-c', 'exp(1000)+c']) {
   assert.deepEqual(range({ iterationFunction, escapeRadius: 8 }), range(),

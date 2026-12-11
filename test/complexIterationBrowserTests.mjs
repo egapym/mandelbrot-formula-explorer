@@ -5,6 +5,8 @@ import * as fxp from '../fxp.mjs'
 import { MandelbrotCustom } from '../mandelbrotCustom.mjs'
 import { MandelbrotCustomWebGPU } from '../mandelbrotCustomWebGPU.mjs'
 import { OrbitTrapWebGPU } from '../orbitTrapBitmapWebGPU.mjs'
+import { convergenceRgb } from '../palette.js'
+import { CONVERGED_FLAG } from '../sharedCalculations.mjs'
 import { WorkerContext } from '../workerContext.mjs'
 
 const assert = (condition, message) => {
@@ -59,8 +61,8 @@ async function run() {
   // Read the real shader's iteration marker before palette coloring can hide
   // a classification error. Coordinate mapping and uniforms remain unchanged.
   const trapShader = trap._shaderCode.bind(trap)
-  trap._shaderCode = (expr) =>
-    trapShader(expr).replace(
+  trap._shaderCode = (...args) =>
+    trapShader(...args).replace(
       'outPixels[idx] = colorFromTrap(iterValue, trapValue);',
       'outPixels[idx] = u32(iterValue);',
     )
@@ -84,6 +86,67 @@ async function run() {
     for (const [upper, lower] of [shipCpu.values, shipGpu.values, [shipTrap.rgba[0], shipTrap.rgba[4]]]) {
       assert(upper === 2 && lower >= 4, 'Burning Ship: -1 + 0.5i must be inside and -1 - 0.5i outside')
       checks++
+    }
+
+    const roots = [[1, 0], [-0.5, Math.sqrt(3) / 2], [-0.5, -Math.sqrt(3) / 2]]
+    const newton = functionPresets.find((preset) => preset.label === 'Newton · Cubic Basins').expr
+    for (const [real, imag] of roots) {
+      const point = [fxp.fromNumber(0.9 * real), fxp.fromNumber(-0.9 * imag)]
+      for (const fractalType of ['custom', 'julia-custom']) {
+        const task = {
+          ...shipTask, w: 1, h: 1, frameWidth: 1, frameHeight: 1,
+          frameTopLeft: point, frameBottomRight: point, fractalType, iterationFunction: newton,
+          juliaRe: 0, juliaIm: 0, smooth: true,
+        }
+        gpu.iterationFunction = newton
+        const cpu = await new MandelbrotCustom(context).process(task)
+        const actual = await gpu.calculate(1, 1, task)
+        const gpuTrap = await trap.render(task)
+        for (const result of [cpu, actual]) {
+          assert(result.signs[0] & CONVERGED_FLAG, 'Newton orbit should converge')
+          assert(Math.hypot(result.zreal[0] - real, -result.zimag[0] - imag) < 1e-5, 'Incorrect Newton root')
+        }
+        assert(cpu.values[0] === actual.values[0] && cpu.values[0] === gpuTrap.rgba[0], 'Newton iteration counts differ')
+        checks++
+      }
+    }
+
+    for (const fractalType of ['custom', 'julia-custom']) {
+      const iterationFunction = fractalType === 'custom' ? 'converge(c, z, 0, 0)' : 'converge(z, z, 0, 0)'
+      const task = {
+        ...shipTask, w: 1, h: 1, frameWidth: 1, frameHeight: 1,
+        frameTopLeft: [fxp.fromNumber(0), fxp.fromNumber(0)],
+        frameBottomRight: [fxp.fromNumber(1), fxp.fromNumber(0)],
+        fractalType, iterationFunction, juliaRe: 0, juliaIm: 0, supersampling: 2, trapSpec: null,
+        convergenceSupersampling: { density: 0, rotate: 0 },
+      }
+      gpu.iterationFunction = iterationFunction
+      const expectedLeft = convergenceRgb(true, -0.25, 0, 220, 0)
+      const expectedRight = convergenceRgb(true, 0.25, 0, 220, 0)
+      const expected = [...expectedLeft.map((v, i) => Math.round((v + expectedRight[i]) / 2)), 255]
+      const cpu = await new MandelbrotCustom(context).process(task)
+      const actual = await gpu.calculate(1, 1, task)
+      for (const result of [cpu, actual]) {
+        assert(result.rgba?.every((value, i) => value === expected[i]), `Expected mixed basin colors: ${result.rgba}`)
+      }
+      checks += 2
+    }
+
+    const copy = functionPresets.find((preset) => preset.label === 'Newton · Mandelbrot Copy')
+    for (const [real, imag, converges] of [[0.319, 1.633, false], [0.42, 1.66, true]]) {
+      const point = [fxp.fromNumber(real), fxp.fromNumber(-imag)]
+      const task = {
+        ...shipTask, w: 1, h: 1, frameWidth: 1, frameHeight: 1, maxIter: 400,
+        frameTopLeft: point, frameBottomRight: point, iterationFunction: copy.expr, trapSpec: null,
+      }
+      gpu.iterationFunction = copy.expr
+      const cpu = await new MandelbrotCustom(context).process(task)
+      const actual = await gpu.calculate(1, 1, task)
+      for (const result of [cpu, actual]) {
+        assert(Boolean(result.signs[0] & CONVERGED_FLAG) === converges, 'Unexpected Newton copy orbit classification')
+        assert((result.values[0] === 2) === !converges, 'Newton copy orbit stopped for the wrong reason')
+      }
+      checks += 2
     }
 
     const expressions = [
@@ -261,6 +324,9 @@ async function run() {
       )
       checks++
     }
+    const convergingOrbit = 'converge(1, z/2, z, 0.25)'
+    await density({ iterationFunction: convergingOrbit, mode: 'buddha' }, [16 * 32 + 16, 16 * 32 + 17, 16 * 32 + 18])
+    await density({ iterationFunction: convergingOrbit, mode: 'antibuddha' }, [])
     const vertical = [8, 10, 12, 14].map((y) => y * 32 + 16)
     await density({ mode: 'buddha' }, vertical)
     await density({ mode: 'antibuddha' }, [])

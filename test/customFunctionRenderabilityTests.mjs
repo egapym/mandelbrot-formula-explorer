@@ -11,7 +11,7 @@ import assert from 'node:assert/strict'
 import { checkComplexRotateCpu } from './complexRotateTests.mjs'
 import { compileIterationFunction, getIterationHistoryRequirements, getParsedExpression } from '../customFunctionParser.mjs'
 import { functionPresets } from '../functionPresets.mjs'
-import { CUSTOM_FUNCTION_WGSL_HELPERS, jsExprToWGSL_safe } from '../wgslCompiler.mjs'
+import { compileIterationToWGSL, CUSTOM_FUNCTION_WGSL_HELPERS, jsExprToWGSL_safe } from '../wgslCompiler.mjs'
 
 function linspace(a, b, n) {
   const out = []
@@ -59,6 +59,7 @@ function testRenderability(expr, opts = {}) {
   const ys = linspace(xmin, xmax, grid)
   let foundEscape = false
   let foundNonFinite = false
+  let foundConvergence = false
   let runtimeErrors = 0
   outer: for (const cr of xs) {
     for (const ci of ys) {
@@ -73,6 +74,10 @@ function testRenderability(expr, opts = {}) {
           // runtime error for this probe
           runtimeErrors++
           break
+        }
+        if (res?.[2] === true) {
+          foundConvergence = true
+          break outer
         }
         if ((!Array.isArray(res) && !(res instanceof Float64Array)) || res.length !== 2) break
         zR = res[0]
@@ -96,20 +101,20 @@ function testRenderability(expr, opts = {}) {
   // const label = expr.length > 40 ? expr : expr.padEnd(40);
   // console.log(`${label} compiled=${compiledEmoji}   renders=${rendersEmoji}   (escape=${foundEscape})`);
   // Per new spec: non-finite occurrences should NOT mark renders as failed.
-  const renders = foundEscape || foundNonFinite
+  const renders = foundEscape || foundNonFinite || foundConvergence
 
   // quick GPU-side WGSL validation for expressions that compiled successfully
   let wgslValid = true
   let wgslError = null
   try {
-    const wgsl = jsExprToWGSL_safe(getParsedExpression(normalizedExpr))
-    // look for adjacent tokens that would indicate a missing operator
-    if (/\)\s+\(/.test(wgsl)) {
-      wgslValid = false
-      wgslError = 'missing operator between subexpressions'
-    } else if (!hasVec2ResultShape(wgsl)) {
-      wgslValid = false
-      wgslError = 'malformed vec2 expression'
+    for (const wgsl of Object.values(compileIterationToWGSL(normalizedExpr))) {
+      if (/\)\s+\(/.test(wgsl)) {
+        wgslValid = false
+        wgslError = 'missing operator between subexpressions'
+      } else if (!hasVec2ResultShape(wgsl)) {
+        wgslValid = false
+        wgslError = 'malformed vec2 expression'
+      }
     }
   } catch (e) {
     wgslValid = false

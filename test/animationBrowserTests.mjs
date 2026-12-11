@@ -1,5 +1,6 @@
 import { AnimationStore, analyzeAnimationIterations, analyzeAnimationPath, createAnimationPath } from '../animation.mjs'
 import { AnimationGpuSession } from '../animationGpuSession.mjs'
+import { functionPresets } from '../functionPresets.mjs'
 import * as fxp from '../fxp.mjs'
 import { getPalette, initPallet } from '../palette.js'
 
@@ -64,6 +65,7 @@ function fixture(device, kind, { maxIter = 64 } = {}) {
   }
   let created = false
   let received = false
+  let receivedRgba = false
   const targetComponent = view.paletteComponent
   const session = new AnimationGpuSession({
     view,
@@ -82,15 +84,16 @@ function fixture(device, kind, { maxIter = 64 } = {}) {
         offscreen: canvas,
         smoothscreen: canvas,
         renderRgba(rgba) {
+          receivedRgba = true
           received = rgba.some((value) => value !== 0)
           canvas.getContext('2d').putImageData(new ImageData(rgba, view.width, view.height), 0, 0)
         },
-        render(lookup, _maxIter, smooth, paletteObj) {
+        render(lookup, _maxIter, smooth, paletteObj, rotate) {
           received = this.values.some((value) => value > 4)
           const base = new ImageData(view.width, view.height)
           const overlay = new ImageData(view.width, view.height)
           paletteObj.renderPixels(base.data, overlay.data, this.values, this.smooth, this.signs, lookup,
-            smooth, this.zreal, this.zimag, this.otData)
+            smooth, this.zreal, this.zimag, this.otData, rotate)
           const context = canvas.getContext('2d')
           context.putImageData(base, 0, 0)
           if (smooth && paletteObj.supportsSmooth) {
@@ -107,7 +110,7 @@ function fixture(device, kind, { maxIter = 64 } = {}) {
       return screen
     },
   })
-  return { session, view, targetComponent, created: () => created, received: () => received }
+  return { session, view, targetComponent, created: () => created, received: () => received, receivedRgba: () => receivedRgba }
 }
 
 const imageHash = async (blob) => {
@@ -222,6 +225,34 @@ async function gpuChecks() {
         test.session.dispose()
       }
     }
+    const convergence = fixture(device, 'direct')
+    try {
+      convergence.view.iterationFunction = functionPresets.find(({ label }) => label === 'Newton · Cubic Basins').expr
+      convergence.view.paletteComponent.palette = getPalette('convergence')
+      const blob = await convergence.session.render(frame, new AbortController().signal)
+      assert(convergence.receivedRgba(), 'Newton supersampling did not render per-sample colors')
+      const bitmap = await createImageBitmap(blob)
+      try {
+        const canvas = document.createElement('canvas')
+        canvas.width = bitmap.width
+        canvas.height = bitmap.height
+        const context = canvas.getContext('2d')
+        context.drawImage(bitmap, 0, 0)
+        const pixels = context.getImageData(0, 0, bitmap.width, bitmap.height).data
+        const basins = new Set()
+        for (let i = 0; i < pixels.length; i += 4) {
+          const [r, g, b] = [pixels[i], pixels[i + 1], pixels[i + 2]]
+          if (r > g + 30 && r > b + 30) basins.add('R')
+          if (g > r + 30 && g > b + 30) basins.add('G')
+          if (b > r + 30 && b > g + 30) basins.add('B')
+        }
+        assert(basins.size === 3, 'Newton animation did not preserve all three basin hues')
+      } finally {
+        bitmap.close()
+      }
+    } finally {
+      convergence.session.dispose()
+    }
     await adjustmentChecks(device)
     const limited = new Proxy(device, {
       get(target, key) {
@@ -270,7 +301,7 @@ try {
   await storageChecks()
   await gpuChecks()
   document.querySelector('#result').textContent =
-    'PASS: OPFS roundtrip, active lock protection, orphan cleanup, quota, direct/history, perturbation, Orbit Trap, supersampling, analysis, adaptive iterations/density, target/OFF image parity, intermediate metrics, cancellation, allocation preflight, pipeline failure, device loss'
+    'PASS: OPFS roundtrip, active lock protection, orphan cleanup, quota, direct/history, Newton basin hues, perturbation, Orbit Trap, supersampling, analysis, adaptive iterations/density, target/OFF image parity, intermediate metrics, cancellation, allocation preflight, pipeline failure, device loss'
   document.documentElement.dataset.result = 'passed'
 } catch (error) {
   document.querySelector('#result').textContent = error.stack

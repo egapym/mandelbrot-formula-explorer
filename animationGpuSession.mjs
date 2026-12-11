@@ -2,7 +2,7 @@ import { ANALYSIS_LONG_EDGE, checkSignal, IMAGE_BUDGET, validateAnimationSize } 
 import { MandelbrotCustomWebGPU } from './mandelbrotCustomWebGPU.mjs'
 import { MandelbrotWebGPU } from './mandelbrotWebGPU.mjs'
 import { OrbitTrapWebGPU } from './orbitTrapBitmapWebGPU.mjs'
-import { initPallet } from './palette.js'
+import { getConvergenceSupersampling, initPallet } from './palette.js'
 import { WorkerContext } from './workerContext.mjs'
 
 // Dedicated buffers and callbacks, shared devices. The main renderer cannot
@@ -152,7 +152,10 @@ export class AnimationGpuSession {
       inSetColor: view.paletteComponent.palette.inSetColor,
       animationQuick: false,
       finalOnly: true,
-      readEscapeZ: false,
+      readEscapeZ: !analysis && view.paletteComponent.palette.id === 'convergence',
+      convergenceSupersampling: analysis ? null : getConvergenceSupersampling(
+        view.paletteComponent, view.iterationFunction, view.supersampling, frame.paletteDensity ?? this.targetDensity,
+      ),
       // Rebuild reference selection per frame; exact calculations are memoized.
       paramHash: this.token,
       resetCaches: true,
@@ -213,7 +216,7 @@ export class AnimationGpuSession {
       for (const key of ['values', 'smooth', 'signs', 'zreal', 'zimag', 'otData']) {
         if (result[key]) screen[key].set(result[key])
       }
-      screen.render(view.palette, view.max_iter, view.smooth, view.paletteComponent.palette)
+      screen.render(view.palette, view.max_iter, view.smooth, view.paletteComponent.palette, view.paletteComponent.rotate)
     }
     return { blob: new Promise((resolve, reject) =>
       screen.canvas.toBlob((blob) => {

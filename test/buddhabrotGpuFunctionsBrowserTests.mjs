@@ -2,6 +2,7 @@
 // Mode/Julia/band combinations exercise the same sample stream against the
 // renderer from before finite previews. Use ?reference= to override it.
 import { BuddhabrotWebGPU } from '../buddhabrotWebGPU.mjs'
+import { isConvergenceIteration } from '../customFunctionParser.mjs'
 import { functionPresets } from '../functionPresets.mjs'
 import { getBuddhaPalette } from '../buddhaPalettes.mjs'
 const result = document.querySelector('#result')
@@ -20,7 +21,9 @@ try {
   const runners = [new Before({ devicePromise: Promise.resolve(device) }), new BuddhabrotWebGPU({ devicePromise: Promise.resolve(device) })]
   const passed = [], skipped = []
   try {
-    const presets = [...functionPresets, ...[31, 32, 33].flatMap(index =>
+    // 収束式は旧シェーダーに存在しないため、complexIterationBrowserTests で検証する。
+    const comparablePresets = functionPresets.filter(({ expr }) => !isConvergenceIteration(expr))
+    const presets = [...comparablePresets, ...[31, 32, 33].flatMap(index =>
       ['zAt', 'zDelay'].map(kind => ({ expr: `z*z+c+0.1*${kind}(${index})` })))]
     for (const [index, preset] of presets.entries()) {
       for (const julia of [false, true]) for (const mode of ['buddha', 'antibuddha']) for (const band of ['perPoint', 'perTrajectory']) {
@@ -50,6 +53,6 @@ try {
         result.textContent = `Running… ${passed.length} passed; ${skipped.length} reference GPU exclusions; preset ${index + 1}/${presets.length}`
       }
     }
-    result.textContent = JSON.stringify({ status: 'PASS: exact RGB density parity', passed: passed.length, skipped, presets: functionPresets.length, historyBoundaryExpressions: presets.length - functionPresets.length }, null, 2)
+    result.textContent = JSON.stringify({ status: 'PASS: exact RGB density parity', passed: passed.length, skipped, presets: comparablePresets.length, historyBoundaryExpressions: presets.length - comparablePresets.length }, null, 2)
   } finally { for (const runner of runners) runner._cpuRunner?.terminate(); device.destroy() }
 } catch (error) { result.textContent = error.stack; console.error(error) }

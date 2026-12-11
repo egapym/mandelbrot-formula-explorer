@@ -259,3 +259,26 @@ test('Orbit overlay uses the same radius, iteration limit and invalid-value rule
     assert.equal(orbit(0, z0, 0, 0, compileIterationFunction(expr), null, limit, 16).escaped, expected, expr)
   }
 })
+
+test('convergence preserves the terminal point and composes with history and the iteration limit', async () => {
+  const expr = 'converge(z+c, z/2, z-zDelay(1), 0.3)'
+  const run = compileIterationFunction(expr)
+  const history = { z: [] }
+  assert.deepEqual(run(1, 0, 1, 0, 0, history), [2, 0])
+  assert.deepEqual(run(2, 0, 1, 0, 1, history), [1, 0])
+  assert.deepEqual(run(1, 0, 1, 0, 2, history), [0.5, 0])
+  assert.deepEqual(run(0.5, 0, 1, 0, 3, history), [0.25, 0])
+  assert.deepEqual(run(0.25, 0, 1, 0, 4, history), [0.25, 0, true])
+  const renderer = new MandelbrotCustom({})
+  renderer.compiledFunction = run
+  renderer.z0Real = 1
+  assert.equal(renderer.iterate(1, 0, 4, 16)[0], 2)
+  assert.equal(renderer.iterate(1, 0, 5, 16)[0], 8)
+  assert.equal(renderer.iterate(1, 0, 5, 1)[4], undefined)
+  const orbits = await sample('converge(1, z/2, z, 0.25)')
+  assert.ok(orbits.length > 0)
+  assert.ok(orbits.every(({ escaped, length }) => escaped && length === 3))
+  for (const invalid of ['converge(z,z,z)', 'converge(z,,z,z,1)', 'converge(z,z,z,1)+z', 'z+converge(z,z,z,1)']) {
+    assert.throws(() => compileIterationFunction(invalid), invalid)
+  }
+})

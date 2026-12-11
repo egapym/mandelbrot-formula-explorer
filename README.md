@@ -73,6 +73,7 @@ At very high resolutions, switching can happen at different zoom levels to reduc
 - Fractal Type selector (including presets)
 - Julia Set toggle with dedicated reset button
 - Custom Iteration Function input with parser-supported math functions
+- Editable Newton fractal presets, custom convergence criteria, and a Convergence Basins palette
 - z0 real and imaginary inputs for initial value control
 - Max iterations control
 

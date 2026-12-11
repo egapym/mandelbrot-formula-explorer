@@ -294,6 +294,7 @@ const formulaNames = new Set([
   'max',
   'clamp',
   'factorial',
+  'converge',
 ])
 
 function normalizeFormulaInput(input) {
@@ -451,8 +452,23 @@ function parseFormulaEvaluation(code, optimized = false) {
   return { evaluate, constantPairs }
 }
 
-function compileFormulaEvaluation(code, optimized, usesHistory) {
+function compileFormulaEvaluation(code, optimized, usesHistory, convergence = null) {
   const { evaluate, constantPairs } = parseFormulaEvaluation(code, optimized)
+  const seed = convergence && parseFormulaEvaluation(convergence.seed, optimized).evaluate
+  const residual = convergence && parseFormulaEvaluation(convergence.residual, optimized).evaluate
+  const tolerance = convergence && parseFormulaEvaluation(convergence.tolerance, optimized).evaluate
+  const evaluateStep = convergence
+    ? (frame) => {
+        if (frame.index === 0) {
+          const value = seed(frame)
+          return [value[0], value[1]]
+        }
+        const error = Math.hypot(...residual(frame))
+        const limit = Math.hypot(...tolerance(frame))
+        // 第3要素で、軌道を進めず現在の z で収束したことを伝える。
+        return Number.isFinite(limit) && error <= limit ? [...frame.z, true] : evaluate(frame)
+      }
+    : evaluate
   const frame = { z: [0, 0], c: [0, 0], index: 0, history: null }
   const compiled = (zReal, zImag, cReal, cImag, n, history) => {
     frame.c[0] = cReal
@@ -466,7 +482,7 @@ function compileFormulaEvaluation(code, optimized, usesHistory) {
       frame.z[0] = zReal
       frame.z[1] = zImag
     }
-    const result = evaluate(frame)
+    const result = evaluateStep(frame)
     frame.history = null
     // 呼び出し先が保持する結果を次の反復で上書きしない。
     if ((!usesHistory && result === frame.z) || result === frame.c || constantPairs.has(result)) {
@@ -517,7 +533,7 @@ export function getIterationHistoryRequirements(functionStr) {
   return requirements
 }
 
-function splitTopLevelArgs(s) {
+function splitTopLevelArgs(s, keepEmpty = false) {
   const args = []
   let depth = 0
   let start = 0
@@ -530,8 +546,8 @@ function splitTopLevelArgs(s) {
       start = i + 1
     }
   }
-  if (start < s.length) args.push(s.substring(start).trim())
-  return args.filter((arg) => arg.length > 0)
+  if (keepEmpty || start < s.length) args.push(s.substring(start).trim())
+  return keepEmpty ? args : args.filter((arg) => arg.length > 0)
 }
 
 function buildScalarFunctionCall(functionName, converted) {
@@ -560,16 +576,64 @@ export function compileIterationFunction(functionStr) {
   if (functionCache.has(functionStr)) return functionCache.get(functionStr)
 
   const expr = normalizeFormulaInput(functionStr)
+  const convergence = parseConvergence(expr)
   const normalized = expr.toLowerCase().replace(/\s+/g, '')
   const optimized = matchAndCompilePattern(normalized)
   const compiled =
     optimized ??
-    compileFormulaEvaluation(parseExpression(expr), analyzeComplexity(expr) <= 10, usesIterationHistory(expr))
+    compileFormulaEvaluation(
+      convergence?.step ?? parseExpression(expr),
+      analyzeComplexity(expr) <= 10,
+      usesIterationHistory(expr),
+      convergence,
+    )
   if (functionCache.size >= CACHE_CONFIG.MAX_SIZE) {
     functionCache.delete(functionCache.keys().next().value)
   }
   functionCache.set(functionStr, compiled)
   return compiled
+}
+
+export function isConvergenceIteration(expr) {
+  return /^\s*converge\s*\(/i.test(expr ?? '')
+}
+
+// 収束は軌道全体の設定なので、式の最外部でのみ指定できる。
+function parseConvergence(expr) {
+  if (!isConvergenceIteration(expr)) return null
+  if (!expr.endsWith(')')) throw new Error('converge must wrap the entire iteration function')
+  const args = splitTopLevelArgs(expr.slice(expr.indexOf('(') + 1, -1), true)
+  if (args.length !== 4 || args.some((arg) => !arg)) {
+    throw new Error('Expected converge(seed, step, residual, tolerance)')
+  }
+  const [seed, step, residual, tolerance] = args.map((arg) => {
+    // 収束式の z^2・z^3 は積に展開し、係数を含めて積を左から評価する。
+    const code = parseExpression(arg)
+      .replace(/\bcomplexMultiply\((\[[-+.\deE]+, 0\]), complexPower\(z, 2\)\)/g, (_, coefficient) =>
+        `complexMultiply(complexMultiply(${coefficient}, z), z)`,
+      )
+      .replace(/\bcomplexPower\(z, ([23])\)/g, (_, exponent) => {
+        const square = 'complexMultiply(z, z)'
+        return exponent === '2' ? square : `complexMultiply(${square}, z)`
+      })
+      // 整数の分数を実数リテラルにそろえ、WebGPU で小数表記と同じ演算を生成する。
+      .replace(/\bcomplexDivide\(\[(-?[1-9]\d*), 0\], \[([1-9]\d*), 0\]\)/g, (expression, numerator, denominator) => {
+        const a = Number(numerator)
+        const b = Number(denominator)
+        if (!Number.isSafeInteger(a) || !Number.isSafeInteger(b)) return expression
+        const [value] = complexDivide([a, 0], [b, 0])
+        return `[${value}, 0]`
+      })
+    parseFormulaEvaluation(code)
+    return code
+  })
+  return { seed, step, residual, tolerance }
+}
+
+export function getParsedIteration(functionStr) {
+  return isConvergenceIteration(functionStr)
+    ? parseConvergence(normalizeFormulaInput(functionStr))
+    : { step: getParsedExpression(functionStr) }
 }
 
 /**

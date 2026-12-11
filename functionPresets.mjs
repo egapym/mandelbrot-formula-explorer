@@ -10,9 +10,11 @@
  * 各プリセットには次の項目を含められる。
  * - expr: 反復式
  * - label: 表示名
+ * - palette: 既定パレット選択時に適用する推奨パレット
  * - fractalType: 'mandelbrot' または 'custom'
  * - z0Real, z0Imag: 初期 z 値
  * - coordX, coordY: 表示の中心座標（実部・虚部。虚部は上が正）
+ * - zoom: プリセット選択時とリセット時の倍率
  *
  * 旧座標系で追加された上下非対称な式は、従来の図形になるよう
  * 上向きの虚数軸に合わせた式と初期値で定義する。
@@ -59,6 +61,29 @@ export const functionPresets = [
   { expr: 'z*z + c - 0.15*zAt(20)', label: 'zAt feedback', z0Real: 0, z0Imag: 0 },
   { expr: 'z*z + c + 0.2*zDelay(5)', label: 'zDelay feedback', z0Real: 0, z0Imag: 0 },
   { expr: 'exp((z^2 + z) / atanSqrt(c^3))', label: 'atan half-angle root', z0Real: 1, z0Imag: -1 },
+  {
+    expr: 'converge(z, (2*z^3+c)/(3*z^2+c-1), z^3+(c-1)*z-c, 1e-5)',
+    label: 'Newton · Mandelbrot Copy',
+    palette: 'convergence',
+    coordX: 0.36,
+    coordY: 0,
+    zoom: 1.9e2,
+  },
+  {
+    expr: 'converge(z+c, z - (z^3-1)/(3*z^2), z^3-1, 1e-5)',
+    label: 'Newton · Cubic Basins',
+    palette: 'convergence',
+  },
+  {
+    expr: 'converge(z+c, z - rotate(1, 0.7*sin(|c|))*(z^3-1)/(3*z^2), z^3-1, 1e-5)',
+    label: 'Newton · Twisted Relaxation',
+    palette: 'convergence',
+  },
+  {
+    expr: 'converge(z+0.8+0.2*i, z - (z^3-c)/(3*z^2), z^3-c, 1e-5)',
+    label: 'Newton · Moving Roots',
+    palette: 'convergence',
+  },
   {
     expr: '(Re(z) - i*|Im(z)|)^2 + c',
     z0Real: 0,

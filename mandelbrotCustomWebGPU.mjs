@@ -4,8 +4,9 @@
  * Licensed under GPL-3.0.
  */
 
-import { getIterationHistoryRequirements, getParsedExpression } from './customFunctionParser.mjs'
-import { CUSTOM_FUNCTION_WGSL_HELPERS, jsExprToWGSL_safe } from './wgslCompiler.mjs'
+import { getIterationHistoryRequirements } from './customFunctionParser.mjs'
+import { compileIterationToWGSL, CONVERGENCE_WGSL, CUSTOM_FUNCTION_WGSL_HELPERS, wgslIterationStep } from './wgslCompiler.mjs'
+import { CONVERGED_FLAG } from './sharedCalculations.mjs'
 import { WorkerContext } from './workerContext.mjs'
 
 // ============================================================================
@@ -22,7 +23,7 @@ const WORKGROUP_CONFIG = {
 
 // シェーダー用定数
 const SHADER_CONSTANTS = {
-  SPEC_SIZE: 16 * 4, // Uniforms 構造体サイズ（byte）
+  SPEC_SIZE: 20 * 4, // Uniforms 構造体サイズ（byte）
   MAX_VALID_VALUE: 1e20, // 座標の上限値（NaN / Inf 判定用）
   MAX_VALID_VALUE_WGSL: '1e20', // WGSL 向け表記
   IN_SET_INDEX: 2, // 集合内を表す値
@@ -233,6 +234,7 @@ export class MandelbrotCustomWebGPU {
         juliaC: [task.juliaRe ?? 0.0, task.juliaIm ?? 0.0],
         escapeRadius: task.escapeRadius !== undefined ? task.escapeRadius : 4.0,
         readEscapeZ: task.readEscapeZ,
+        convergenceSupersampling: task.convergenceSupersampling,
       })
     } catch (error) {
       const message = ErrorHelpers.format(error)
@@ -249,6 +251,12 @@ export class MandelbrotCustomWebGPU {
         error: message,
       })
       return { error: message }
+    }
+
+    if (result.rgba) {
+      if (this.shouldStop()) return { error: 'Stopped' }
+      this.p.onGpuUpdate({ jobToken: task.jobToken, rgba: result.rgba, renderedPixels: w * h, isFinished: true })
+      return result
     }
 
     const values = result.values
@@ -319,6 +327,7 @@ export class MandelbrotCustomWebGPU {
       params.bailout,
       params.supersampling,
       params.iterationFunction,
+      !!params.convergenceSupersampling,
     )
     // パイプライン生成に失敗したらエラーを返す
     if (!pipeline) {
@@ -355,8 +364,8 @@ class CustomFractalPipeline {
     this.workgroupSizeY = WORKGROUP_CONFIG.SIZE_Y
   }
 
-  async getPipeline(device, doSmooth, bailout, supersampling, iterationFunction) {
-    const key = `${doSmooth}:${supersampling}:${iterationFunction}`
+  async getPipeline(device, doSmooth, _bailout, supersampling, iterationFunction, colorSamples = false) {
+    const key = `${doSmooth}:${supersampling}:${colorSamples}:${iterationFunction}`
     if (this.pipelineKey === key && this.pipeline) {
       return this.pipeline
     }
@@ -378,25 +387,14 @@ class CustomFractalPipeline {
     }
 
     // カスタム反復関数を WGSL へ変換する
-    let wgslIterationExpr
+    let iteration
     try {
-      const jsExpr = getParsedExpression(iterationFunction)
-      wgslIterationExpr = jsExprToWGSL_safe(jsExpr)
-
-      // WGSL で扱えない二重アンダースコア識別子を置き換える
-      if (/\b__\w+/.test(wgslIterationExpr)) {
-        console.warn('Replacing double-underscore identifiers in WGSL expression')
-        wgslIterationExpr = wgslIterationExpr.replace(/\b__([A-Za-z0-9_]+)/g, '_$1')
-      }
-
-      // "+ -" や "- -" のような崩れた演算子列を整える
-      wgslIterationExpr = wgslIterationExpr.replace(/\+\s*-/g, '-')
-      wgslIterationExpr = wgslIterationExpr.replace(/-\s*-/g, '+')
+      iteration = compileIterationToWGSL(iterationFunction)
     } catch (e) {
       ErrorHelpers.logError('WGSL Compilation', e)
       if (e.stack) console.error('Stack:', e.stack)
       // 失敗時は標準 Mandelbrot の式に戻す
-      wgslIterationExpr = 'vec2<f32>(z.x * z.x - z.y * z.y + c.x, 2.0 * z.x * z.y + c.y)'
+      iteration = { step: 'vec2<f32>(z.x * z.x - z.y * z.y + c.x, 2.0 * z.x * z.y + c.y)' }
       ErrorHelpers.logWarn('WGSL Fallback', 'Using standard Mandelbrot iteration')
       // コンパイル失敗を親へ通知する
       try {
@@ -407,7 +405,7 @@ class CustomFractalPipeline {
       }
     }
 
-    const shaderCode = this.generateShader(wgslIterationExpr, doSmooth, bailout, supersampling, historyRequirements)
+    const shaderCode = this.generateShader(iteration, doSmooth, supersampling, historyRequirements, colorSamples)
 
     try {
       const shaderModule = device.createShaderModule({
@@ -512,7 +510,7 @@ class CustomFractalPipeline {
     }
   }
 
-  generateShader(iterationExpr, doSmooth, _bailout, supersampling, historyRequirements = { zAt: [], zDelay: [] }) {
+  generateShader(iteration, doSmooth, supersampling, historyRequirements, colorSamples) {
     const ssScale = supersampling > 0 ? supersampling : 1
     const ssSamples = ssScale * ssScale
     const historyDeclarations = [
@@ -560,6 +558,7 @@ struct Spec {
   isJulia: u32,
   juliaCr: f32,
   juliaCi: f32,
+  ${colorSamples ? 'paletteDensity: f32, paletteRotation: f32,' : ''}
 };
 
 @group(0) @binding(0) var<uniform> spec: Spec;
@@ -570,6 +569,7 @@ ${doSmooth ? '@group(0) @binding(2) var<storage, read_write> smoothValues: array
 @group(0) @binding(5) var<storage, read_write> zimagBuffer: array<f32>;
 
 ${CUSTOM_FUNCTION_WGSL_HELPERS}
+${iteration.seed ? CONVERGENCE_WGSL : ''}
 
 struct IterResult {
   iterVal: u32,
@@ -599,7 +599,11 @@ ${historyInitialize}
     // Custom iteration expression
     let n = f32(iter);
 ${historyBefore}
-    let z_next = ${iterationExpr};
+    ${wgslIterationStep(iteration, 'z_next')}
+    ${iteration.seed ? `if (converged) {
+      let sameSign = (z.x >= 0.0) == (z.y <= 0.0);
+      return IterResult(u32(iter + ${SHADER_CONSTANTS.ESCAPE_OFFSET}), 0u, (select(2u, 1u, sameSign) | ${CONVERGED_FLAG}u), z.x, -z.y);
+    }` : ''}
 ${historyAfter}
 
     // Robust NaN/Inf validation (WGSL doesn't have isFinite, use self-equality for NaN check)
@@ -643,6 +647,25 @@ ${historyAfter}
   }
 }
 
+${colorSamples ? `
+fn convergenceSampleColor(result: IterResult) -> vec3<f32> {
+  let count = f32(result.iterVal) - 4.0;
+  let light = select(0.0, floor(220.0 / (1.0 + max(0.0, spec.paletteDensity * count - 1.0) / 18.0) + 0.5), count >= 0.0);
+  if ((result.signVal & ${CONVERGED_FLAG}u) == 0u) {
+    return vec3<f32>(floor(light * 0.24 + 0.5));
+  }
+  var hue = spec.paletteRotation;
+  if (result.escZr != 0.0 || result.escZi != 0.0) {
+    hue += atan2(-result.escZi, result.escZr) / 6.283185307179586;
+  }
+  let phase = vec3<f32>(0.0, 4.0, 2.0) + 6.0 * fract(hue);
+  let wrapped = phase - 6.0 * floor(phase / 6.0);
+  let weight = clamp(abs(wrapped - 3.0) - 1.0, vec3<f32>(0.0), vec3<f32>(1.0));
+  let luminance = 0.12 + light / 560.0;
+  let rgb = vec3<f32>(luminance) + 0.82 * (weight - 0.5) * (1.0 - abs(2.0 * luminance - 1.0));
+  return floor(rgb * 255.0 + 0.5);
+}
+` : ''}
 @compute @workgroup_size(${this.workgroupSizeX}, ${this.workgroupSizeY}, 1)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let idx = gid.y * spec.width + gid.x;
@@ -654,11 +677,13 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     supersampling > 0
       ? `
   // Supersampling (matching Mandelbrot WebGPU float averaging)
+  ${colorSamples ? 'var total_rgb = vec3<f32>(0.0);' : `
   var total_iter: f32 = 0.0;
   var total_smooth: f32 = 0.0;
   var capturedSign: u32 = 0u;
   var capturedZr: f32 = 0.0;
   var capturedZi: f32 = 0.0;
+  `}
   let ssScale = spec.ssScale;
   let ss_step = 1.0 / f32(ssScale);
 
@@ -674,6 +699,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 	      let z0 = select(vec2<f32>(spec.z0x, spec.z0y), pixel, spec.isJulia != 0u);
 
       let result = iterate(z0, c);
+      ${colorSamples ? 'total_rgb += convergenceSampleColor(result);' : `
       total_iter = total_iter + f32(result.iterVal);
       ${doSmooth ? 'total_smooth = total_smooth + f32(result.smoothVal);' : ''}
       // Capture sign and escape z from first sample (sy=0, sx=0)
@@ -682,15 +708,21 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         capturedZr = result.escZr;
         capturedZi = result.escZi;
       }
+      `}
     }
   }
 
+  ${colorSamples ? `
+  let rgb = vec3<u32>(floor(total_rgb / ${ssSamples}.0 + 0.5));
+  values[idx] = bitcast<i32>(rgb.r | (rgb.g << 8u) | (rgb.b << 16u) | 0xff000000u);
+  ` : `
   let avg_iter = total_iter / ${ssSamples}.0;
   values[idx] = i32(round(avg_iter));
   ${doSmooth ? `smoothValues[idx] = u32(round(total_smooth / ${ssSamples}.0));` : ''}
   signsBuffer[idx] = capturedSign;
   zrealBuffer[idx] = capturedZr;
   zimagBuffer[idx] = capturedZi;
+  `}
   `
       : `
   // No supersampling
@@ -722,7 +754,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     const w = params.w
     const h = params.h
 
-    const resources = this.getResources(device, w * h, params.doSmooth, params.readEscapeZ !== false)
+    const colorSamples = !!params.convergenceSupersampling
+    const resources = this.getResources(device, w * h, params.doSmooth, params.readEscapeZ !== false, colorSamples)
     const { specBuffer, valuesBuffer, smoothBuffer, signsBuffer, zrealBuffer, zimagBuffer, readBuffers } = resources
     const specData = new ArrayBuffer(SHADER_CONSTANTS.SPEC_SIZE)
     const specView = new DataView(specData)
@@ -759,6 +792,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     offset += 4
     specView.setFloat32(offset, params.juliaC?.[1] ?? 0, true)
 
+    if (colorSamples) {
+      specView.setFloat32(offset + 4, 2 ** (params.convergenceSupersampling.density / 10), true)
+      specView.setFloat32(offset + 8, params.convergenceSupersampling.rotate / 360, true)
+    }
     device.queue.writeBuffer(specBuffer, 0, specData)
 
     // Create bind group
@@ -791,9 +828,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
       // One mapping for all channels. Pad each segment to the 8-byte typed-view alignment.
       const { stride, byteSize } = resources
-      const outputs = [valuesBuffer, signsBuffer]
-      if (resources.readEscapeZ) outputs.push(zrealBuffer, zimagBuffer)
-      if (params.doSmooth) outputs.push(smoothBuffer)
+      const outputs = [valuesBuffer]
+      if (!colorSamples) {
+        outputs.push(signsBuffer)
+        if (resources.readEscapeZ) outputs.push(zrealBuffer, zimagBuffer)
+        if (params.doSmooth) outputs.push(smoothBuffer)
+      }
       for (const [i, buffer] of outputs.entries()) {
         commandEncoder.copyBufferToBuffer(
           buffer,
@@ -812,6 +852,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       const channel = (Type, index) =>
         new Type(mapped.length === 1 ? mapped[0] : mapped[index], mapped.length === 1 ? index * stride : 0, count)
       // Own the returned arrays: the staging buffer will be unmapped and reused.
+      if (colorSamples) return { rgba: new Uint8ClampedArray(channel(Uint32Array, 0).slice().buffer) }
       const values = new Int32Array(channel(Int32Array, 0))
       const signsData = channel(Uint32Array, 1)
       const signs = new Int8Array(count)
@@ -834,15 +875,16 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
   }
 
-  getResources(device, count, doSmooth, readEscapeZ = true) {
+  getResources(device, count, doSmooth, readEscapeZ = true, colorSamples = false) {
     if (this.resources?.device === device && this.resources.count === count &&
-      this.resources.doSmooth === doSmooth && this.resources.readEscapeZ === readEscapeZ) {
+      this.resources.doSmooth === doSmooth && this.resources.readEscapeZ === readEscapeZ &&
+      this.resources.colorSamples === colorSamples) {
       return this.resources
     }
     this.disposeResources()
     const byteSize = count * 4
     const stride = Math.ceil(byteSize / 8) * 8
-    const resources = { device, count, doSmooth, readEscapeZ, byteSize, stride }
+    const resources = { device, count, doSmooth, readEscapeZ, colorSamples, byteSize, stride }
     this.resources = resources
     try {
       resources.specBuffer = BufferHelpers.createBuffer(
@@ -854,7 +896,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         resources[name] = BufferHelpers.createStorageBuffer(device, byteSize)
       }
       if (doSmooth) resources.smoothBuffer = BufferHelpers.createStorageBuffer(device, byteSize)
-      const channels = 2 + (readEscapeZ ? 2 : 0) + (doSmooth ? 1 : 0)
+      const channels = colorSamples ? 1 : 2 + (readEscapeZ ? 2 : 0) + (doSmooth ? 1 : 0)
       const combinedSize = stride * channels
       // Preserve large-image support on devices whose per-buffer limit is smaller than all channels together.
       resources.readBuffers = []

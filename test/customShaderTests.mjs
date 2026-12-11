@@ -10,8 +10,8 @@ export async function checkCustomShaderParity(device) {
   const baseline = create()
   // Keep the frozen loop implementation as the scheduling reference, while
   // applying the intentional escape/coloring corrections to both versions.
-  baseline.pipeline.generateShader = function (...args) {
-    return legacyCustomShader.apply(this, args)
+  baseline.pipeline.generateShader = function (iteration, doSmooth, supersampling, historyRequirements) {
+    return legacyCustomShader.call(this, iteration.step, doSmooth, undefined, supersampling, historyRequirements)
       .replace('// Treat as diverged\n      break;',
         'z = vec2<f32>(1e20, 0.0);\n      zq = 1e30;\n      break;')
       .replace('iter >= 0 && zq > 4.0', 'iter >= 0 && zq > 1.0')

@@ -93,7 +93,7 @@ function sendResult(result, answers = [result]) {
       // Large trap/bitmap configuration stays in this Worker, rather than
       // being cloned back to the main thread with every tile.
       delete answer.task.trapSpec
-      for (const name of ['values', 'smooth', 'signs', 'zreal', 'zimag', 'otData']) {
+      for (const name of ['values', 'smooth', 'signs', 'zreal', 'zimag', 'otData', 'rgba']) {
         if (answer[name]?.buffer) transfers.push(answer[name].buffer)
       }
     }

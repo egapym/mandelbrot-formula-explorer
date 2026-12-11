@@ -1,4 +1,4 @@
-import { getParsedExpression } from './customFunctionParser.mjs'
+import { getParsedExpression, getParsedIteration, isConvergenceIteration } from './customFunctionParser.mjs'
 
 const IDENTITY = Object.freeze({ xx: 1, xy: 0, yx: 0, yy: 1, tx: 0, ty: 0, identity: true })
 const projectionCache = new Map()
@@ -136,7 +136,10 @@ function calculateProjection(expression) {
 export function getBuddhabrotParameterCoefficient(expression) {
   // Bypass the parser's scalar-JS shortcuts for common presets so all formulas
   // reach the same structured complex-operation analysis.
-  const value = affine(getParsedExpression(`(${expression}) + 0`))
+  const parsed = isConvergenceIteration(expression)
+    ? getParsedIteration(expression).seed
+    : getParsedExpression(`(${expression}) + 0`)
+  const value = affine(parsed)
   return value && hasC(value) && value.a.every(Number.isFinite) ? [...value.a] : null
 }
 

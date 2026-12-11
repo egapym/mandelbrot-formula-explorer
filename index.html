@@ -1246,6 +1246,18 @@
 	                  </tbody>
 	                </table>
 	              </div>
+<h6>Newton fractals and custom convergence</h6>
+<p class="text-break"><code>converge(z, (2*z^3+c)/(3*z^2+c-1), z^3+(c-1)*z-c, 1e-5)</code></p>
+<ol>
+  <li><strong>Seed</strong> sets the first orbit point at <code>n = 0</code>. In <code>z+c</code>, the main view starts
+    at the pixel plus <code>z0</code>. In Julia, it starts at the pixel plus the fixed <code>c</code>.</li>
+  <li><strong>Step</strong> updates <code>z</code>. Try multiplying the Newton correction by
+    <code>rotate(0.8, 0.4)</code> or by a factor that depends on <code>n</code> or <code>zDelay(2)</code>.
+  </li>
+  <li><strong>Residual</strong> and <strong>tolerance</strong> stop the orbit when
+    <code>|residual| ≤ |tolerance|</code>, before the next step. Escape Radius and Max iterations still apply.
+  </li>
+</ol>
 	            </div>
 	          </div>
 	        </div>
