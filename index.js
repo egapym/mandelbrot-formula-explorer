@@ -3490,6 +3490,9 @@ function syncJuliaRendererSettingsFromMain() {
   }
   renderer.syncSettings()
   const juliaC = getCurrentJuliaCFromMain()
+  if (juliaPinnedOrbit && (renderer.juliaCRe !== juliaC.re || renderer.juliaCIm !== juliaC.im)) {
+    _clearPinnedJuliaOrbit()
+  }
   renderer.setJuliaC(juliaC.re, juliaC.im)
   return { renderer, juliaC }
 }
@@ -6886,6 +6889,7 @@ function setIterations(value) {
   const newIter = Math.max(1, Math.floor(value))
   if (newIter !== fractal.max_iter) {
     fractal.max_iter = newIter
+    _clearPinnedOrbits()
     fractal.initPallete()
     DOM.iterations.value = fractal.max_iter
     // Buddhabrot は次の描画要求時に最新値を読む。実行中の runner は変更せず、
@@ -7306,6 +7310,9 @@ function _paintOrbitOnCtx(
 ) {
   const lineColor = escaped ? 'rgba(255, 90, 90, 0.85)' : 'rgba(100, 180, 255, 0.85)'
   const dotColor = escaped ? 'rgba(255, 90, 90, 1)' : 'rgba(100, 180, 255, 1)'
+  const dotRadius = 2.5
+  const firstDotRadius = 4
+  const lastDotRadius = 3.5
 
   if (orbitMode !== 'dots') {
     ctx.lineWidth = 1.5
@@ -7340,7 +7347,7 @@ function _paintOrbitOnCtx(
       const isFirst = k === 0
       const isLast = k === orbit.length - 1
       ctx.beginPath()
-      ctx.arc(xk, yk, isFirst ? 4 : isLast ? 3.5 : 2.5, 0, Math.PI * 2)
+      ctx.arc(xk, yk, isFirst ? firstDotRadius : isLast ? lastDotRadius : dotRadius, 0, Math.PI * 2)
       ctx.fillStyle = orbitGradientEnabled
         ? _getOrbitGradientColor(k, gradientTotalIterations)
         : isFirst
@@ -7355,7 +7362,7 @@ function _paintOrbitOnCtx(
     const last = orbit[orbit.length - 1]
     const [xl, yl] = complexToScreen(last[0], last[1])
     ctx.beginPath()
-    ctx.arc(xl, yl, 3.5, 0, Math.PI * 2)
+    ctx.arc(xl, yl, lastDotRadius, 0, Math.PI * 2)
     ctx.fillStyle = orbitGradientEnabled
       ? _getOrbitGradientColor(orbit.length - 1, Math.max(1, orbit.length - 1))
       : 'rgba(255, 255, 255, 0.95)'
@@ -7364,13 +7371,21 @@ function _paintOrbitOnCtx(
 
   // 直接計算した CSS 座標があれば使い、深いズーム時の Float64 桁落ちを避ける
   const [cx, cy] = directCx !== null ? [directCx, directCy] : complexToScreen(markerRe, markerIm)
+  const [firstX, firstY] = complexToScreen(...orbit[0])
+  const [lastX, lastY] = complexToScreen(...orbit[orbit.length - 1])
+  // 始点や終点に重なる場合も、点の縁と輪の内側の間に 0.5 px の間隔を空ける。
+  const markerDotRadius = orbitMode !== 'lines' && Math.hypot(firstX - cx, firstY - cy) < 0.25
+    ? firstDotRadius
+    : Math.hypot(lastX - cx, lastY - cy) < 0.25
+      ? lastDotRadius
+      : dotRadius
   ctx.strokeStyle = '#132031'
-  ctx.lineWidth = 4
+  ctx.lineWidth = 2
   ctx.beginPath()
-  ctx.arc(cx, cy, 5, 0, Math.PI * 2)
+  ctx.arc(cx, cy, markerDotRadius + 0.5 + ctx.lineWidth / 2, 0, Math.PI * 2)
   ctx.stroke()
   ctx.strokeStyle = '#ffffff'
-  ctx.lineWidth = 2
+  ctx.lineWidth = 1.5
   ctx.stroke()
 }
 
@@ -7652,12 +7667,20 @@ function _refreshPinnedOrbits() {
   }
 }
 
+function _clearPinnedMainOrbit() {
+  pinnedOrbit = null
+  clearOrbitCanvas()
+}
+
+function _clearPinnedJuliaOrbit() {
+  juliaPinnedOrbit = null
+  clearJuliaOrbitCanvas()
+}
+
 /** 固定した軌道と対応する描画をすべて消す。 */
 function _clearPinnedOrbits() {
-  pinnedOrbit = null
-  juliaPinnedOrbit = null
-  clearOrbitCanvas()
-  clearJuliaOrbitCanvas()
+  _clearPinnedMainOrbit()
+  _clearPinnedJuliaOrbit()
 }
 
 function _getClientCoordinatesFromEvent(evt) {
@@ -7675,16 +7698,13 @@ function _getClientCoordinatesFromEvent(evt) {
 
 function _togglePinnedOrbitAtClient(clientX, clientY) {
   const [px, py] = toGraphicsCoordinates(clientX, clientY)
-  const zoomVal = fractal.zoom.toNumber ? fractal.zoom.toNumber() : 1
+  const orbitView = _getMainOrbitRenderView()
+  const zoomVal = orbitView.zoom.toNumber()
   const fw = fractal.width,
     fh = fractal.height
   const scale = (zoomVal * fw) / 4
-  const centerX = fractal.center[0].toNumber ? fractal.center[0].toNumber() : 0
-  const centerY = fractal.center[1].toNumber ? fractal.center[1].toNumber() : 0
-  const re = (px - fw / 2) / scale + centerX
-  const im = (py - fh / 2) / scale + centerY
-  // FxP の複素座標を求める。高精度な軌道描画と固定解除判定に使う。
-  const [reFxp, imFxp] = fractal.canvas2complex ? fractal.canvas2complex(px, py) : [null, null]
+  const centerX = orbitView.center[0].toNumber()
+  const centerY = orbitView.center[1].toNumber()
   if (pinnedOrbit) {
     // 可能なら FxP を使い、オーバーレイ上のピクセル座標で比較する。
     const orbitCanvas = document.getElementById('orbit-canvas')
@@ -7696,7 +7716,7 @@ function _togglePinnedOrbitAtClient(clientX, clientY) {
     let bx, by
     if (pinnedOrbit.reFxp && pinnedOrbit.imFxp) {
       try {
-        ;[bx, by] = _fxpComplexToOrbitCss(pinnedOrbit.reFxp, pinnedOrbit.imFxp, ow, oh)
+        ;[bx, by] = _fxpComplexToOrbitCss(pinnedOrbit.reFxp, pinnedOrbit.imFxp, ow, oh, orbitView)
       } catch (_) {
         bx = (((pinnedOrbit.re - centerX) * scale + fw / 2) / fw) * ow
         by = (((pinnedOrbit.im - centerY) * scale + fh / 2) / fh) * oh
@@ -7706,11 +7726,14 @@ function _togglePinnedOrbitAtClient(clientX, clientY) {
       by = (((pinnedOrbit.im - centerY) * scale + fh / 2) / fh) * oh
     }
     if (Math.sqrt((ax - bx) ** 2 + (ay - by) ** 2) < 8) {
-      pinnedOrbit = null
-      clearOrbitCanvas()
+      _clearPinnedMainOrbit()
       return
     }
   }
+  // マーカーと軌道は、同じピクセルから求めた複素座標を使う。
+  const [reFxp, imFxp] = _canvas2complexForView(px, py, orbitView.center, orbitView.zoom)
+  const re = reFxp.toNumber()
+  const im = imFxp.toNumber()
   pinnedOrbit = { re, im, reFxp, imFxp }
   try {
     drawOrbitOnCanvasAtComplex(re, im, px, py, reFxp, imFxp)
@@ -7741,8 +7764,7 @@ function _togglePinnedJuliaOrbitAtClient(clientX, clientY) {
     const [ax, ay] = toPx(re, im)
     const [bx, by] = toPx(juliaPinnedOrbit.re, juliaPinnedOrbit.im)
     if (Math.sqrt((ax - bx) ** 2 + (ay - by) ** 2) < 8) {
-      juliaPinnedOrbit = null
-      clearJuliaOrbitCanvas()
+      _clearPinnedJuliaOrbit()
       return
     }
   }
@@ -9430,17 +9452,17 @@ function initListeners() {
     if (changed && !BuddhabrotState.isViewEnabled()) {
       redraw()
       if (juliaState.active && !isJuliaCanvasInteractionBlockedByBuddhabrot()) syncJuliaRendererSettingsFromMain()
-      _refreshPinnedOrbits()
     }
   })
   // 詳細ポップアップ機能を初期化する（トグルとホバー追跡）
   initDetailsFeature()
 
   DOM.smoothToggle.addEventListener('change', (event) => {
+    const previousBailout = _getOrbitBailout()
     fractal.smooth = event.target.checked
     if (juliaState.renderer) juliaState.renderer.smooth = event.target.checked
+    if (_getOrbitBailout() !== previousBailout) _clearPinnedOrbits()
     redraw()
-    _refreshPinnedOrbits()
   })
   DOM.supersamplingToggle.addEventListener('change', (event) => {
     fractal.supersampling = parseInt(event.target.value, 10)
@@ -10042,6 +10064,9 @@ function initListeners() {
         fractal.dataPresetIndex = 'preset:-1'
         fractal.restartWorkers()
         _clearPinnedOrbits()
+      } else if (r !== fractal.z0Real || i !== fractal.z0Imag) {
+        // Julia の初期値は Julia キャンバス上で選ぶため、メインの固定だけ解除する。
+        _clearPinnedMainOrbit()
       }
       fractal.z0Real = r
       fractal.z0Imag = i
@@ -10060,12 +10085,14 @@ function initListeners() {
       escapeRadiusEl.addEventListener('input', () => {
         const val = parseFloat(escapeRadiusEl.value)
         if (!Number.isNaN(val)) {
+          const previousBailout = _getOrbitBailout()
           fractal.escapeRadius = Math.max(0, val)
           // escape radius 変更時は smooth coloring を無効化する
           fractal.smooth = false
           if (juliaState.renderer) juliaState.renderer.smooth = false
           const smoothEl = document.getElementById('smooth')
           if (smoothEl) smoothEl.checked = false
+          if (_getOrbitBailout() !== previousBailout) _clearPinnedOrbits()
           redraw(true)
         }
       })

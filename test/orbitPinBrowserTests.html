@@ -1,0 +1,125 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Pinned Orbit zoom regression test</title>
+<pre id="result">Running…</pre>
+<iframe id="app" title="Fractal Explorer" width="1280" height="900"></iframe>
+<script type="module">
+  const result = document.getElementById('result')
+  const frame = document.getElementById('app')
+
+  async function waitFor(check, message) {
+    const deadline = performance.now() + 5000
+    while (!check()) {
+      if (performance.now() > deadline) throw new Error(message)
+      await new Promise((resolve) => setTimeout(resolve, 25))
+    }
+  }
+
+  try {
+    const loaded = new Promise((resolve) => frame.addEventListener('load', resolve, { once: true }))
+    frame.src = '../index.html'
+    await loaded
+
+    const win = frame.contentWindow
+    const get = (id) => win.document.getElementById(id)
+    get('coordX').value = '-1.3'
+    get('coordY').value = '0.04'
+    get('coordZoom').value = '1'
+    get('applyCoords').click()
+
+    const mode = get('orbit-mode')
+    mode.value = 'dots'
+    mode.dispatchEvent(new win.Event('change'))
+    get('orbit-toggle').click()
+
+    const canvas = get('mandelbrot-canvas')
+    const overlay = get('orbit-canvas')
+    const rect = canvas.getBoundingClientRect()
+    // 整数ピクセルに丸める前後で座標が異なる位置を固定する。
+    const events = {
+      bubbles: true,
+      clientX: rect.left + rect.width / 2 + 0.25,
+      clientY: rect.top + rect.height / 2 + 0.25,
+    }
+    canvas.dispatchEvent(new win.MouseEvent('click', events))
+
+    function checkMarkerAndPoint(zoom) {
+      const ctx = overlay.getContext('2d')
+      const { data } = ctx.getImageData(Math.floor(overlay.width / 2) - 8, Math.floor(overlay.height / 2) - 8, 17, 17)
+      let ring = false
+      let point = false
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i + 3] < 200) continue
+        ring ||= data[i] > 230 && data[i + 1] > 230 && data[i + 2] > 230
+        point ||= data[i + 2] - data[i] > 100 && data[i + 1] - data[i] > 50
+      }
+      if (!ring || !point) throw new Error(`Zoom ${zoom}: ring=${ring}, first orbit point=${point}`)
+    }
+
+    for (const zoom of [1e3, 1e6]) {
+      canvas.dispatchEvent(new win.WheelEvent('wheel', { ...events, cancelable: true, deltaY: -7800 }))
+      await waitFor(() => Number(get('coordZoom').value) >= zoom * 0.9, `Zoom ${zoom} did not apply`)
+      checkMarkerAndPoint(zoom)
+    }
+
+    get('coordZoom').value = '1'
+    get('applyCoords').click()
+    get('julia-toggle').click()
+    const juliaCanvas = get('julia-canvas')
+    const juliaOverlay = get('julia-orbit-canvas')
+    await waitFor(() => juliaCanvas.getContext('2d').getImageData(0, 0, 1, 1).data[3] === 255, 'Julia did not render')
+
+    function pointer(target, type, options) {
+      const rect = target.getBoundingClientRect()
+      const position = { bubbles: true, clientX: rect.left + rect.width * 0.63, clientY: rect.top + rect.height * 0.38 }
+      const event = type === 'wheel' ? new win.WheelEvent(type, { ...position, ...options }) : new win.MouseEvent(type, position)
+      target.dispatchEvent(event)
+    }
+
+    function hasOrbit(layer) {
+      return layer.getContext('2d').getImageData(0, 0, layer.width, layer.height).data.some((value, i) => i % 4 === 3 && value > 0)
+    }
+
+    function expectOrbits(main, julia, action) {
+      if (hasOrbit(overlay) !== main || hasOrbit(juliaOverlay) !== julia) {
+        throw new Error(`${action}: expected main Orbit=${main}, Julia Orbit=${julia}`)
+      }
+    }
+
+    function setField(id, value, event = 'change') {
+      const field = get(id)
+      field.value = value
+      field.dispatchEvent(new win.Event(event, { bubbles: true }))
+    }
+
+    pointer(canvas, 'click')
+    pointer(juliaCanvas, 'click')
+    pointer(juliaCanvas, 'wheel', { deltaY: -80, cancelable: true })
+    expectOrbits(true, true, 'Julia zoom')
+    pointer(canvas, 'wheel', { deltaY: -80, cancelable: true })
+    await waitFor(() => !hasOrbit(juliaOverlay), 'Changing Julia c left a fixed Orbit')
+    pointer(juliaCanvas, 'click')
+    expectOrbits(true, true, 'Main zoom followed by Julia pin')
+    setField('palette-rotate', '0.1', 'input')
+    expectOrbits(true, true, 'Palette rotation')
+    setField('max-iterations', get('max-iterations').value)
+    expectOrbits(true, true, 'Unchanged iteration limit')
+    setField('max-iterations', '127')
+    expectOrbits(false, false, 'Iteration limit change')
+
+    pointer(canvas, 'click')
+    pointer(juliaCanvas, 'click')
+    setField('escape-radius', '3', 'input')
+    expectOrbits(false, false, 'Escape radius change')
+
+    setField('iterationFunction', 'conj(z)^2 + c')
+    pointer(canvas, 'click')
+    pointer(juliaCanvas, 'click')
+    setField('z0-real', '0.1')
+    expectOrbits(false, true, 'Custom z0 change')
+    result.textContent = 'PASS: Orbit stays fixed during view changes and clears when the corresponding fractal changes'
+  } catch (error) {
+    result.textContent = `FAIL: ${error.message}`
+    throw error
+  }
+</script>
