@@ -45,7 +45,6 @@ export const functionPresets = [
   { expr: 'cos(z) + c', label: 'Cosine', z0Real: 0, z0Imag: 0 },
   { expr: 'tan(z)^2 + c', label: 'Tangent', z0Real: 0, z0Imag: 0 },
   { expr: 'exp(z) + c', label: 'Exponential', z0Real: 0, z0Imag: 0 },
-  { expr: 'zeta(c) + z', label: 'Riemann zeta', z0Real: 0, z0Imag: 0, coordX: 0, coordY: 0 },
   { expr: '0.5*(z+0.5)! + c', label: 'Factorial', z0Real: 0, z0Imag: 0 },
   { expr: 'sinh(z*z) + c', label: 'sinh stretch', z0Real: 0, z0Imag: 0 },
   { expr: 'cosh(z*z) + c', label: 'cosh arch', z0Real: 0, z0Imag: 0 },
@@ -61,6 +60,7 @@ export const functionPresets = [
   { expr: 'z*z + c - 0.15*zAt(20)', label: 'zAt feedback', z0Real: 0, z0Imag: 0 },
   { expr: 'z*z + c + 0.2*zDelay(5)', label: 'zDelay feedback', z0Real: 0, z0Imag: 0 },
   { expr: 'exp((z^2 + z) / atanSqrt(c^3))', label: 'atan half-angle root', z0Real: 1, z0Imag: -1 },
+  { expr: 'zeta(c) + z', label: 'Riemann zeta', z0Real: 0, z0Imag: 0, coordX: 0, coordY: 0 },
   {
     expr: 'converge(z, (2*z^3+c)/(3*z^2+c-1), z^3+(c-1)*z-c, 1e-5)',
     label: 'Newton · Mandelbrot Copy',
