@@ -691,6 +691,11 @@ footer {
   margin-top: 0.375rem;
 }
 
+#settings .image-save-support[hidden]+.settings-action-row--secondary {
+  /* 座標ボタンとアニメーションコントロールの高さの差による余白を補う。 */
+  margin-top: 4.5px;
+}
+
 #settings .settings-coordinate-control-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -1117,6 +1122,10 @@ footer {
 
   #settings .settings-action-row--secondary {
     grid-template-columns: 1fr;
+  }
+
+  #settings .image-save-support[hidden]+.settings-action-row--secondary {
+    margin-top: calc(4.5px + 0.25rem);
   }
 
   #settings .settings-coordinate-actions {
