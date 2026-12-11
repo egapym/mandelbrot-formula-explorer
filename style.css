@@ -25,6 +25,7 @@ html.embedded-mode body {
 
 html.embedded-mode .site-title,
 html.embedded-mode .site-header,
+html.embedded-mode .site-footer,
 html.embedded-mode #settings,
 html.embedded-mode #menu-toggle,
 html.embedded-mode #progress-canvas,
@@ -309,6 +310,10 @@ html.embedded-mode #mandelbrot-canvas {
 
 #settings .form-control-sm {
   min-height: 0;
+}
+
+#settings .iteration-z0-field {
+  width: calc(4ch + 1.75rem);
 }
 
 /* iOS Safari avoids focus zoom when form controls are at least 16px. */
@@ -824,28 +829,17 @@ footer {
   text-align: center;
 }
 
-.site-intro {
+.site-nav {
   grid-area: 2 / 2;
   display: flex;
   justify-content: center;
-  align-items: baseline;
   flex-wrap: wrap;
-  column-gap: 1.25rem;
-  color: #e0eae4;
+  column-gap: 1rem;
   font-size: 0.875rem;
   line-height: 1.35;
 }
 
-.site-intro p {
-  margin: 0;
-}
-
-.site-intro nav {
-  display: flex;
-  gap: 1rem;
-}
-
-.site-intro a {
+.site-nav a {
   display: inline-block;
   padding-block: 1px;
   color: #bcf394;
@@ -1036,7 +1030,7 @@ footer {
     text-align: left;
   }
 
-  .site-intro {
+  .site-nav {
     grid-column: 1;
     justify-content: flex-start;
   }
@@ -1065,7 +1059,7 @@ footer {
     font-size: 1rem;
   }
 
-  .site-intro {
+  .site-nav {
     font-size: 0.8125rem;
   }
 

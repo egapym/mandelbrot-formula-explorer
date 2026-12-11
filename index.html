@@ -48,13 +48,10 @@
         data-donation-placement="header" aria-label="Support Mandelbrot Formula Explorer">
         SUPPORT
       </button>
-      <div class="site-intro">
-        <p>Explore the Mandelbrot and Julia sets, try your own formulas, and render Buddhabrot images.</p>
-        <nav aria-label="Explore and learn">
-          <a href="./quick-start.html">Quick Start</a>
-          <a href="./examples.html">Examples</a>
-        </nav>
-      </div>
+      <nav class="site-nav" aria-label="Explore and learn">
+        <a href="./quick-start.html">Quick Start</a>
+        <a href="./examples.html">Examples</a>
+      </nav>
     </header>
     <div id="main">
       <div id="mandelbrot">
@@ -177,7 +174,7 @@
 	                  title="Custom iteration function. Click the help button below for available symbols, meanings, and examples. Changes apply when you leave the field."
 	                />
 	              </div>
-              <div style="width: 170px; margin-left: 8px">
+              <div class="flex-shrink-0 ms-2">
                 <label
                   class="col-form-label col col-sm-6 py-0"
                   data-bs-toggle="tooltip"
@@ -189,7 +186,7 @@
                   <input
                     id="z0-real"
                     type="number"
-                    class="form-control form-control-sm py-0"
+                    class="form-control form-control-sm iteration-z0-field py-0 px-1"
                     value="0"
                     step="0.1"
                     title="Real part of the initial z0 value for iteration (default: 0)"
@@ -197,7 +194,7 @@
                   <input
                     id="z0-imag"
                     type="number"
-                    class="form-control form-control-sm py-0 ms-2"
+                    class="form-control form-control-sm iteration-z0-field py-0 px-1 ms-2"
                     value="0"
                     step="0.1"
                     title="Imaginary part of the initial z0 value for iteration (default: 0)"

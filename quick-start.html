@@ -5,13 +5,15 @@
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://www.googletagmanager.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.google-analytics.com https://*.googletagmanager.com; connect-src 'self' blob: https://*.google-analytics.com https://*.analytics.google.com https://*.googletagmanager.com; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Mandelbrot Formula Explorer | Quick Start Guide</title>
-    <meta name="description" content="Learn how to zoom, explore Julia sets, try custom fractal formulas, and save or share your work in Mandelbrot Formula Explorer." />
+    <meta name="description"
+      content="Zoom into the Mandelbrot set, see how a small formula change creates a new fractal, and explore Julia sets and Buddhabrot. Save or share what you find." />
     <link rel="canonical" href="https://mandelbrot-formula-explorer.com/quick-start.html" />
     <link rel="icon" href="./favicon.ico" />
     <meta property="og:type" content="article" />
     <meta property="og:site_name" content="Mandelbrot Formula Explorer" />
     <meta property="og:title" content="Mandelbrot Formula Explorer | Quick Start Guide" />
-    <meta property="og:description" content="Learn how to zoom, explore Julia sets, try custom fractal formulas, and save or share your work in Mandelbrot Formula Explorer." />
+    <meta property="og:description"
+      content="Zoom into the Mandelbrot set, see how a small formula change creates a new fractal, and explore Julia sets and Buddhabrot. Save or share what you find." />
     <meta property="og:url" content="https://mandelbrot-formula-explorer.com/quick-start.html" />
     <meta property="og:image" content="https://mandelbrot-formula-explorer.com/images/mandelbrot-set.webp" />
     <meta property="og:image:alt" content="The Mandelbrot set rendered with colored bands along the boundary" />
@@ -28,32 +30,60 @@
     </header>
     <main class="learn-main">
       <h1>Explore your first fractal</h1>
-      <p class="learn-lead">Start with the Mandelbrot set. Find a shape you like, follow its boundary, and see how it changes as you zoom.</p>
+      <p class="learn-lead">Start with the Mandelbrot set and zoom in to find spirals along its edge. Then
+        try changing one part of the formula or drawing the paths it traces to see how new patterns form.</p>
       <a class="learn-action" href="./">Open the Explorer</a>
 
       <section>
-        <h2>1. Move and zoom</h2>
-        <p>Drag the image to move around. Scroll or pinch over a point to zoom there. Start near the boundary between the dark interior and the colored bands.</p>
-        <p>Use the button on the canvas to show settings if they are hidden. To return to the starting view, select <strong>Mandelbrot</strong> under <strong>Fractal Type</strong> and use <strong>Reset All Settings</strong>.</p>
+        <h2>Find a spiral in the Mandelbrot set</h2>
+        <p>Find the large heart-shaped body and the round bulb on its left. Aim just above the join
+          and scroll with your pointer over that spot, or pinch out with two fingers on a touchscreen.
+          Look for curls that resemble seahorse tails. Drag the image to follow one as you zoom in.</p>
+        <p>If the settings are hidden, use the <strong>Show settings</strong> button on the image.
+          To get back to the starting view, select <strong>Mandelbrot</strong> under
+          <strong>Fractal Type</strong> and click <strong>Reset All Settings</strong>.
+        </p>
       </section>
 
       <section>
-        <h2>2. Try another formula or a Julia set</h2>
-        <p>Choose a preset under <strong>Fractal Type</strong>, or enter <code>sin(z) + c</code> in <strong>Iteration Function</strong> and leave the field to apply it. Change <strong>Palette</strong> to recolor the result.</p>
-        <p>Turn on <strong>Julia Set</strong>. The center of the main image sets the Julia parameter. Drag the main image to center points on either side of the boundary and compare the shapes.</p>
+        <h2>Change one part of the formula</h2>
+        <p>The Mandelbrot set starts at zero and repeats <code>z*z + c</code>. On each step,
+          <code>z</code> is the latest value and <code>c</code> is fixed by the point on the image.
+          From the starting view, enter <code>z*z*z + c</code> in <strong>Iteration Function</strong>
+          and leave the field to apply it. What happens to the outline when you cube <code>z</code>?
+        </p>
+        <p>For another variation, choose <strong>Burning Ship</strong> under <strong>Fractal Type</strong>.
+          It folds the real and imaginary parts of <code>z</code> before squaring. Compare its jagged outline
+          with the rounded bulbs you started from.</p>
+        </section>
+        
+        <section>
+          <h2>Find a Julia set at the boundary</h2>
+          <p>Go back to the Mandelbrot view and turn on <strong>Julia Set</strong>. Every starting point in
+            the Julia image uses the same <code>c</code>, taken from the center of the main image.
+            Drag the main image until its crosshair is just inside the dark region, then move it just outside.
+            See how the Julia image changes as you cross the boundary.</p>
       </section>
 
       <section>
-        <h2>3. Render a Buddhabrot</h2>
-        <p>Select the <strong>Mandelbrot</strong> preset, then choose <strong>Render Buddhabrot</strong> in the Buddhabrot settings. Start with fewer <strong>Samples</strong> for a quicker preview, then increase the count for more detail.</p>
-        <p>Try <strong>Anti-Buddhabrot</strong> under <strong>Buddhabrot Mode</strong> and render again to compare paths that stay within the escape radius.</p>
+        <h2>Draw the paths with Buddhabrot</h2>
+        <p>Return to the starting Mandelbrot view and click <strong>Render Buddhabrot</strong>.
+          This mode traces escaping paths and counts their visits to each pixel. Watch for bright bands
+          where many paths overlap. For a quicker preview, lower <strong>Samples</strong> before rendering.</p>
+        <p>With the result visible, select <strong>Anti-Buddhabrot</strong> under <strong>Buddhabrot Mode</strong>.
+          The view redraws using paths that stay within the escape radius through the iteration limit.
+          Look for the familiar heart-shaped body and bulbs filled with points of light.</p>
       </section>
 
       <section>
-        <h2>4. Save or share a view</h2>
-        <p>Use <strong>Save Image</strong> to export a PNG. To share the current view and its settings, copy the URL from the address bar after the image updates.</p>
+        <h2>Save a discovery or share it</h2>
+        <p>Use <strong>Save Image</strong> to download a PNG. To let someone explore from the same view,
+          wait for the image to update and copy the URL from the address bar. It carries the view and settings
+          so they can zoom in or change the formula themselves.</p>
       </section>
-      <p><a href="./examples.html">See rendered examples and open them in the Explorer</a></p>
+      <p>This guide covers just a few of the Explorer’s features. Trace an orbit, try a different palette,
+        or combine settings and see what you discover!</p>
+      <p><a href="./examples.html">Explore more fractal formulas, Buddhabrot, and Orbit Trap examples</a></p>
     </main>
   </body>
 </html>
