@@ -3,6 +3,7 @@ import test from 'node:test'
 import { compileIterationFunction } from '../customFunctionParser.mjs'
 import * as fxp from '../fxp.mjs'
 import { MandelbrotCustom } from '../mandelbrotCustom.mjs'
+import { MandelbrotFloat } from '../mandelbrotFloat.mjs'
 import { calculatePixelOrbitTrap, TRAP_MODE, TRAP_SHAPE } from '../orbitTrap.mjs'
 import { OrbitReplay } from '../orbitReplay.mjs'
 import {
@@ -82,6 +83,29 @@ test('Bitmap Orbit Trap uses Background even with no image selected', () => {
   palette.updateTrapSpec({ shape: TRAP_SHAPE.BITMAP, bitmapBackgroundColor: '#aabbcc' })
   palette.renderPixels(rgba, null, values, null, null, null, false, null, null, trapValues)
   assert.deepEqual(rgba, Uint8ClampedArray.of(17, 34, 51, 255, 170, 187, 204, 255))
+})
+
+test('Bitmap Orbit Trap supersampling averages composited RGB colors', async () => {
+  const palette = new CustomOrbitTrapPalette()
+  const trapSpec = {
+    mode: TRAP_MODE.CAPTURE_STEP, captureStep: 1, shape: TRAP_SHAPE.BITMAP,
+    size: 1, tx: 2.5, ty: 0.25, bitmapWidth: 2, bitmapHeight: 2, bitmapBackgroundColor: '#ffffff',
+    bitmapData: Uint8ClampedArray.of(255, 0, 0, 255, 0, 255, 0, 128, 0, 0, 255, 255, 0, 0, 0, 0),
+  }
+  palette.updateTrapSpec(trapSpec)
+  for (const [fractalType, Renderer] of [['mandelbrot', MandelbrotFloat], ['custom', MandelbrotCustom]]) {
+    const task = {
+      ...baseTask, fractalType, iterationFunction: 'z*z+c', z0Real: 0, z0Imag: 0, smooth: false,
+      w: 1, h: 1, frameWidth: 1, frameHeight: 1,
+      frameTopLeft: [fxp.fromNumber(2), fxp.fromNumber(-0.25)],
+      frameBottomRight: [fxp.fromNumber(3), fxp.fromNumber(0.75)],
+      supersampling: 2, trapSpec,
+    }
+    const { values, otData } = await new Renderer(context).process(task)
+    const rgba = new Uint8ClampedArray(4)
+    palette.renderPixels(rgba, null, values, null, null, null, false, null, null, otData)
+    assert.deepEqual(rgba, Uint8ClampedArray.of(159, 128, 159, 255), fractalType)
+  }
 })
 
 test('history-free generic expressions leave supplied history untouched', () => {

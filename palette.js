@@ -3,7 +3,7 @@
  * @modified
  */
 
-import { TRAP_MODE, TRAP_SHAPE } from './orbitTrap.mjs'
+import { calculatePixelOrbitTrap, TRAP_MODE, TRAP_SHAPE } from './orbitTrap.mjs'
 
 export const DEFAULT_BITMAP_BACKGROUND_COLOR = '#002580'
 const DEFAULT_BITMAP_BACKGROUND_RGB = [0, 37, 128]
@@ -29,6 +29,61 @@ function blendBitmapPixelOverBackground(bitmapData, idx, bgR, bgG, bgB) {
     Math.round(bitmapData[idx + 1] * alphaRatio + bgG * invAlpha),
     Math.round(bitmapData[idx + 2] * alphaRatio + bgB * invAlpha),
   ]
+}
+
+function sampleBitmapTrapColor(value, bitmapData, width, height, background) {
+  if (!(value < -0.5)) return background
+  const packed = -value - 1
+  const u = Math.floor(packed / 4096) / 4095
+  const v = Math.round(packed % 4096) / 4095
+  const x = Math.min(Math.floor(u * width), width - 1)
+  const y = Math.min(Math.floor(v * height), height - 1)
+  return blendBitmapPixelOverBackground(bitmapData, (y * width + x) * 4, ...background)
+}
+
+// Float32 の (-1, 0) に 24 ビット RGB を格納する。UV は -1 以下、距離は 0 以上を使う。
+const BITMAP_RGB_SCALE = 2 ** 25
+const BITMAP_RGB_OFFSET = 2 ** 24
+
+export function createOrbitTrapSupersampler(trapSpec, {
+  samples, dr, di, isJulia, fixedRe, fixedIm, iterate, maxIter, escapeRadius, imaginaryAxis,
+}) {
+  const isBitmap = trapSpec.shape === TRAP_SHAPE.BITMAP && trapSpec.mode !== TRAP_MODE.TIA
+  const { bitmapData, bitmapWidth, bitmapHeight } = trapSpec
+  if (isBitmap && (!bitmapData || !(bitmapWidth > 0 && bitmapHeight > 0))) return () => 0
+
+  const background = isBitmap ? hexColorToRgb(trapSpec.bitmapBackgroundColor) : null
+  const step = 1 / samples
+  const sampleCount = samples * samples
+  return (re, im) => {
+    let sum = 0
+    let red = 0
+    let green = 0
+    let blue = 0
+    for (let sy = 0; sy < samples; sy++) {
+      for (let sx = 0; sx < samples; sx++) {
+        const sr = re + dr * (sx + 0.5) * step
+        const si = im + di * (sy + 0.5) * step
+        const cr = isJulia ? fixedRe : sr
+        const ci = isJulia ? fixedIm : si
+        const zr = isJulia ? sr : fixedRe
+        const zi = isJulia ? si : fixedIm
+        const value = calculatePixelOrbitTrap(cr, ci, zr, zi, iterate, maxIter, trapSpec, escapeRadius, imaginaryAxis)
+        if (isBitmap) {
+          const [r, g, b] = sampleBitmapTrapColor(value, bitmapData, bitmapWidth, bitmapHeight, background)
+          red += r
+          green += g
+          blue += b
+        } else {
+          sum += value
+        }
+      }
+    }
+    if (!isBitmap) return sum / sampleCount
+    const rgb = (Math.round(red / sampleCount) << 16) | (Math.round(green / sampleCount) << 8) |
+      Math.round(blue / sampleCount)
+    return (rgb - BITMAP_RGB_OFFSET) / BITMAP_RGB_SCALE
+  }
 }
 
 export function getPalette(id) {
@@ -547,10 +602,10 @@ export class OrbitTrapPalette {
     const values = _values
     const [inR, inG, inB] = this.inSetColor
     const isBitmapShape = this.trapSpec?.shape === 'bitmap' && this.trapSpec.mode !== TRAP_MODE.TIA
-    const [bgR, bgG, bgB] = hexColorToRgb(this.trapSpec?.bitmapBackgroundColor)
+    const background = hexColorToRgb(this.trapSpec?.bitmapBackgroundColor)
+    const { bitmapData, bitmapWidth, bitmapHeight } = this.trapSpec ?? {}
 
-    const hasBitmapImage = isBitmapShape && this.trapSpec.bitmapData &&
-      this.trapSpec.bitmapWidth > 0 && this.trapSpec.bitmapHeight > 0
+    const hasBitmapImage = isBitmapShape && bitmapData && bitmapWidth > 0 && bitmapHeight > 0
 
     for (let i = 0; i < values.length; i++) {
       const iter = values[i]
@@ -564,28 +619,17 @@ export class OrbitTrapPalette {
       }
       const val = otData[i]
 
-      if (isBitmapShape && (!hasBitmapImage || val >= -0.5)) {
-        bufferData[i * 4] = bgR
-        bufferData[i * 4 + 1] = bgG
-        bufferData[i * 4 + 2] = bgB
-        bufferData[i * 4 + 3] = 255
-        continue
-      }
-
-      // BITMAPモード全般: 負のfloatにUV座標がエンコードされている
-      if (hasBitmapImage && val < -0.5) {
-        const packed = -val - 1 // = uInt * 4096 + vInt
-        const uInt = Math.floor(packed / 4096)
-        const vInt = Math.round(packed % 4096)
-        const u = uInt / 4095
-        const v = vInt / 4095
-        const bitmapData = this.trapSpec.bitmapData
-        const bitmapW = this.trapSpec.bitmapWidth
-        const bitmapH = this.trapSpec.bitmapHeight
-        const px = Math.min(Math.floor(u * bitmapW), bitmapW - 1)
-        const py = Math.min(Math.floor(v * bitmapH), bitmapH - 1)
-        const idx = (py * bitmapW + px) * 4
-        const [outR, outG, outB] = blendBitmapPixelOverBackground(bitmapData, idx, bgR, bgG, bgB)
+      if (isBitmapShape) {
+        let rgb = background
+        if (hasBitmapImage) {
+          if (val > -1 && val < 0) {
+            const packed = val * BITMAP_RGB_SCALE + BITMAP_RGB_OFFSET
+            rgb = [(packed >> 16) & 255, (packed >> 8) & 255, packed & 255]
+          } else {
+            rgb = sampleBitmapTrapColor(val, bitmapData, bitmapWidth, bitmapHeight, background)
+          }
+        }
+        const [outR, outG, outB] = rgb
         bufferData[i * 4] = outR
         bufferData[i * 4 + 1] = outG
         bufferData[i * 4 + 2] = outB

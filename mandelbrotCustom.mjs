@@ -7,6 +7,7 @@
 import { compileIterationFunction, usesIterationHistory } from './customFunctionParser.mjs'
 import { calculatePixelOrbitTrap } from './orbitTrap.mjs'
 import { OrbitReplay } from './orbitReplay.mjs'
+import { createOrbitTrapSupersampler } from './palette.js'
 import { WorkerContext } from './workerContext.mjs'
 
 // ============================================================================
@@ -230,28 +231,20 @@ export class MandelbrotCustom {
     const fn = this.compiledFunction
     // supersampling=0 は OFF、1 以上なら samples×samples 個のサブサンプルを使う
     const samples = supersampling > 0 ? supersampling : 1
-    const sampleStep = 1 / samples
+    const supersample = samples > 1 ? createOrbitTrapSupersampler(trapSpec, {
+      samples, dr, di, isJulia,
+      fixedRe: isJulia ? jRe : (this.z0Real ?? 0),
+      fixedIm: isJulia ? jIm : (this.z0Imag ?? 0),
+      iterate: fn, maxIter: this.max_iter, escapeRadius, imaginaryAxis: -1,
+    }) : null
     for (let y = 0; y < h; y++) {
       if (this.ctx.shouldStop(jobToken)) return
       const im = imin + di * y
       for (let x = 0; x < w; x++) {
         if (this._trapReplay && !(this._trapSkipTopLeft && y % 2 === 0 && x % 2 === 0)) continue
         const re = rmin + dr * x
-        if (samples > 1) {
-          // サブピクセルごとの値を平均する
-          let sum = 0
-          for (let sy = 0; sy < samples; sy++) {
-            for (let sx = 0; sx < samples; sx++) {
-              const sRe = re + dr * (sx + 0.5) * sampleStep
-              const sIm = im + di * (sy + 0.5) * sampleStep
-              const cr = isJulia ? jRe : sRe
-              const ci = isJulia ? jIm : sIm
-              const z0r = isJulia ? sRe : (this.z0Real ?? 0.0)
-              const z0i = isJulia ? sIm : (this.z0Imag ?? 0.0)
-              sum += calculatePixelOrbitTrap(cr, ci, z0r, z0i, fn, this.max_iter, trapSpec, escapeRadius, -1)
-            }
-          }
-          otData[y * w + x] = sum / (samples * samples)
+        if (supersample) {
+          otData[y * w + x] = supersample(re, im)
         } else {
           const cr = isJulia ? jRe : re
           const ci = isJulia ? jIm : im

@@ -10,6 +10,7 @@ export const renderCases = {
   'rotate-quarter': { type: 'custom', expression: 'rotate(z*z, -pi/2) + c', rotateView: true },
   'rotate-variable': { type: 'custom', expression: 'rotate(z*z, Re(z)) + c', rotateView: true },
   'orbit-trap': { route: 'trap', type: 'custom', expression: 'z*z + c + 0.1*sin(z)' },
+  'orbit-trap-bitmap': { route: 'trap', bitmap: true },
   buddhabrot: { route: 'buddha' },
   'anti-buddhabrot': { route: 'buddha', mode: 'antibuddha' },
   'julia-buddhabrot': { route: 'buddha', type: 'julia' },
@@ -36,8 +37,13 @@ function settingsFor(spec, cpu) {
     juliaRe: -0.7,
     juliaIm: 0,
     smooth: true,
-    supersampling: 0,
-    ...(spec.route === 'trap' ? { trapSpec: { mode: 'distance_closest', shape: 'ring', size: 0.5 } } : {}),
+    supersampling: spec.bitmap ? 2 : 0,
+    ...(spec.bitmap ? {
+      trapSpec: {
+        mode: 'distance_closest', shape: 'bitmap', size: 1, bitmapWidth: 2, bitmapHeight: 2,
+        bitmapData: Uint8ClampedArray.of(255, 0, 0, 255, 0, 255, 0, 128, 0, 0, 255, 255, 0, 0, 0, 0),
+      },
+    } : spec.route === 'trap' ? { trapSpec: { mode: 'distance_closest', shape: 'ring', size: 0.5 } } : {}),
     ...(buddha ? {
       samples: 100_000, sampleSeed: SEED, mode: spec.mode ?? 'buddha', buddhaBandMode: 'perPoint',
       paletteName: 'Preset-05', samplingRange: 'current',

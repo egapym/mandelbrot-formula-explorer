@@ -1263,23 +1263,26 @@ fn packRgb(rgb: vec3<f32>) -> u32 {
   return packRgba(toByte(rgb.r), toByte(rgb.g), toByte(rgb.b), 255u);
 }
 
+fn bitmapColorFromTrap(trapValue: f32) -> u32 {
+  if (spec.bitmap.x == 0u || spec.bitmap.y == 0u || trapValue >= -0.5) {
+    return spec.bitmap.z;
+  }
+
+  let packed = -trapValue - 1.0;
+  let uInt = floor(packed / 4096.0);
+  let vInt = round(packed - uInt * 4096.0);
+  let u = uInt / 4095.0;
+  let v = vInt / 4095.0;
+  return blendBitmapPixelOverBackground(sampleBitmap(u, v), spec.bitmap.z);
+}
+
 fn colorFromTrap(iterValue: f32, trapValue: f32) -> u32 {
   if (iterValue <= 3.0) {
     return spec.bitmap.w;
   }
 
   if (spec.dims.w != 5u && spec.extra.x == 7u) {
-    if (spec.bitmap.x == 0u || spec.bitmap.y == 0u || trapValue >= -0.5) {
-      return spec.bitmap.z;
-    }
-
-    let packed = -trapValue - 1.0;
-    let uInt = floor(packed / 4096.0);
-    let vInt = round(packed - uInt * 4096.0);
-    let u = uInt / 4095.0;
-    let v = vInt / 4095.0;
-    let bitmapColor = sampleBitmap(u, v);
-    return blendBitmapPixelOverBackground(bitmapColor, spec.bitmap.z);
+    return bitmapColorFromTrap(trapValue);
   }
 
   let params = spec.patternParams;
@@ -1326,8 +1329,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let idx = gid.y * spec.dims.x + gid.x;
   let ssScale = max(spec.flags.y, 1u);
   let sampleCount = f32(ssScale * ssScale);
+  let sampleBitmapColors = ssScale > 1u && spec.dims.w != 5u && spec.extra.x == 7u;
   var totalIter = 0.0;
   var totalTrap = 0.0;
+  var totalRgb = vec3<f32>(0.0);
 
   for (var sy = 0u; sy < ssScale; sy = sy + 1u) {
     for (var sx = 0u; sx < ssScale; sx = sx + 1u) {
@@ -1349,26 +1354,38 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       let c = ds2ToVec2(cDs);
       let z0 = ds2ToVec2(z0Ds);
 
+      var trapValue: f32;
       if (spec.flags.z == 0u) {
         totalIter = totalIter + computeIterValueMandelbrotDs(z0Ds, cDs);
         if (spec.dims.w == 5u) {
-          totalTrap = totalTrap + computeTiaValueMandelbrotDs(z0Ds, cDs);
+          trapValue = computeTiaValueMandelbrotDs(z0Ds, cDs);
         } else {
-          totalTrap = totalTrap + computeTrapValueMandelbrotDs(z0Ds, cDs);
+          trapValue = computeTrapValueMandelbrotDs(z0Ds, cDs);
         }
       } else {
         totalIter = totalIter + computeIterValue(z0, c);
         if (spec.dims.w == 5u) {
-          totalTrap = totalTrap + computeTiaValue(z0, c);
+          trapValue = computeTiaValue(z0, c);
         } else {
-          totalTrap = totalTrap + computeTrapValue(z0, c);
+          trapValue = computeTrapValue(z0, c);
         }
+      }
+
+      // UV のパック値は平均せず、背景を合成した各サンプルの色を平均する。
+      if (sampleBitmapColors) {
+        totalRgb = totalRgb + unpackRgb(bitmapColorFromTrap(trapValue));
+      } else {
+        totalTrap = totalTrap + trapValue;
       }
     }
   }
 
   let avgIter = totalIter / sampleCount;
   let iterValue = select(floor(avgIter + 0.5), floor(avgIter), spec.flags.z == 1u);
+  if (sampleBitmapColors && iterValue > 3.0) {
+    outPixels[idx] = packRgb(floor(totalRgb / sampleCount + 0.5));
+    return;
+  }
   let trapValue = totalTrap / sampleCount;
   outPixels[idx] = colorFromTrap(iterValue, trapValue);
 }
