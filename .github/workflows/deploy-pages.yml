@@ -9,29 +9,35 @@ on:
       - main
   workflow_dispatch:
 
-permissions:
-  contents: read
-  pages: write
-  id-token: write
+permissions: {}
 
 concurrency:
-  group: pages
+  group: pages-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   build:
+    permissions:
+      contents: read
+      pages: read
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 20
+          node-version: 24
+          package-manager-cache: false
 
       - name: Configure Pages
-        uses: actions/configure-pages@v5
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+
+      - name: Install build tools
+        run: npm ci --ignore-scripts --prefix .github/pages-build
 
       - name: Prepare static site
         shell: bash
@@ -41,23 +47,18 @@ jobs:
           rm -rf dist
           mkdir -p dist
 
-          rsync -a \
-            --exclude '.git' \
-            --exclude '.github' \
-            --exclude 'dist' \
-            --exclude 'node_modules' \
-            --exclude 'README.md' \
-            --exclude 'docs' \
-            --exclude 'test' \
-            --exclude 'server.js' \
-            --exclude 'biome.json' \
-            --exclude '.gitignore' \
-            ./ dist/
+          # 追跡済みの公開用ファイルだけを成果物に含める。
+          git ls-files -z -- ':(top,glob)*.html' ':(top,glob)*.css' \
+            ':(top,glob)*.js' ':(top,glob)*.mjs' ':(exclude,top)server.js' \
+            ':(top,glob)images/*.webp' CNAME LICENSE favicon.ico robots.txt sitemap.xml |
+            rsync -a --from0 --files-from=- ./ dist/
+
+          build_tools=.github/pages-build/node_modules/.bin
 
           touch dist/.nojekyll
 
           find dist -type f \( -name '*.js' -o -name '*.mjs' \) ! -name '*.min.js' -print0 | while IFS= read -r -d '' file; do
-            npx --yes terser@5 "$file" \
+            "$build_tools/terser" "$file" \
               --module \
               --compress passes=2 \
               --mangle toplevel \
@@ -65,12 +66,11 @@ jobs:
               -o "$file"
           done
 
-          find dist -type f -name '*.css' ! -name '*.min.css' -print0 | while IFS= read -r -d '' file; do
-            npx --yes clean-css-cli@5 -o "$file" "$file"
-          done
+          find dist -type f -name '*.css' ! -name '*.min.css' \
+            -exec node .github/pages-build/minify-css.cjs {} +
 
           find dist -type f -name '*.html' -print0 | while IFS= read -r -d '' file; do
-            npx --yes html-minifier-terser@7 "$file" \
+            "$build_tools/html-minifier-terser" "$file" \
               --collapse-whitespace \
               --remove-comments \
               --remove-redundant-attributes \
@@ -81,12 +81,15 @@ jobs:
           done
 
       - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: ./dist
 
   deploy:
-    if: github.event_name != 'pull_request'
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    permissions:
+      pages: write
+      id-token: write
     needs: build
     runs-on: ubuntu-latest
     environment:
@@ -95,4 +98,4 @@ jobs:
     steps:
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

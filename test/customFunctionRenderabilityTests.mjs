@@ -277,7 +277,19 @@ function testImplicitComplexMultiplication() {
   assert.deepEqual(cpu(2, 1, 0, 0), [2.25, 0.75])
   assert.deepEqual(compileIterationFunction('z + .5e-2i')(1, 2, 0, 0), [1, 2.005])
   assert.equal(jsExprToWGSL_safe(getParsedExpression(expression)), jsExprToWGSL_safe(getParsedExpression(explicit)))
-  assert.throws(() => jsExprToWGSL_safe(getParsedExpression('z + 1foo')), /Unexpected token in WGSL expression/)
+  assert.throws(() => getParsedExpression('z + 1foo'), /Unsupported function or variable/)
+  for (const invalid of ['z : c', 'z c', 'z(', 'z'.repeat(2049), '('.repeat(65) + 'z' + ')'.repeat(65)]) {
+    assert.throws(() => compileIterationFunction(invalid))
+    assert.throws(() => getParsedExpression(invalid))
+  }
+  const identity = compileIterationFunction('z')
+  const retained = identity(1, 2, 0, 0)
+  assert.deepEqual(identity(3, 4, 0, 0), [3, 4])
+  assert.deepEqual(retained, [1, 2])
+  const constant = compileIterationFunction('pi')
+  const constantResult = constant(0, 0, 0, 0)
+  constantResult[0] = 0
+  assert.deepEqual(constant(0, 0, 0, 0), [Math.PI, 0])
 }
 
 function testGpuRotationSpecialization() {

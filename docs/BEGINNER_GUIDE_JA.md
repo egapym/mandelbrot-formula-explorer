@@ -112,7 +112,9 @@ JavaScript モジュール、BigInt、Web Workers に対応したブラウザを
 
 ### URL で設定を保存・共有
 
-設定変更はアドレスバーの URL に反映されます。この URL をブックマークするかコピーすると、GPU・Hi DPI・Supersampling、軌道・グリッド・Details、Julia の表示と位置・拡大率、Buddhabrot、Animation、Orbit Trap の各設定を復元できます。Orbit Trap にアップロードした画像は URL へ保存しません。Continuous の Samples は、表示中の累計ではなく有限描画用の設定値を保存します。描画結果や準備済みの Animation フレームも保存せず、Buddhabrot の View がオンなら読み込み後に再描画します。
+設定変更はアドレスバーの URL に反映されます。この URL をブックマークするかコピーすると、GPU・Hi DPI・Supersampling、軌道・グリッド・Details、Julia の表示と位置・拡大率、Buddhabrot、Animation、Orbit Trap の各設定を復元できます。Orbit Trap の画像は端末上のファイルから選びます。共有先では画像を選び直してください。
+
+共有リンクから復元する最大反復回数は 100,000、Buddhabrot の Samples は 10,000,000 が上限です。Buddhabrot の View がオンの場合、有限描画で計算量が上限内なら読み込み後に再描画します。Continuous や計算量が上限を超える設定は、読み込み後に Render Buddhabrot を押して開始してください。Continuous の Samples には有限描画用の値を保存します。
 
 ### 画像保存
 
@@ -409,7 +411,7 @@ Buddhabrot らしい、光が流れるような見た目になりやすく、ま
 - `Mode`: `Distance Closest`
 - `Size`: 少しずつ変更
 
-また、`Shape` で `Bitmap Image` を選ぶと、**自分の好きな画像を Orbit Trap に使う**こともできます。\
+また、`Shape` で `Bitmap Image` を選ぶと、**端末の画像ファイルを Orbit Trap に使えます**。画像は 16 MiB 以下、各辺 4096 ピクセル以下、合計 8,388,608 ピクセル以下です。\
 PNG や JPEG の画像を読み込んで、画像の形や濃淡をもとにした、かなり個性的な着色表現を作れます。
 
 ## 11. Animation で拡大を再生する

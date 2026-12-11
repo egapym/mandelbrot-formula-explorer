@@ -14,70 +14,472 @@ const CACHE_CONFIG = {
   MAX_SIZE: 100,
 }
 
-const NUMERIC_CONFIG = {
-  SAFE_EPS: 1e-12, // 安全な除算用の epsilon
-  POOL_SIZE: 2, // Float64Array プール数
-}
-
 const NUMBER_LITERAL_PATTERN = /^-?(?:\d+\.\d*|\d*\.\d+|\d+)(?:[eE][+-]?\d+)?$/
 
 // Canonical spellings for formula generation. Aliases such as delayZ are only parsed.
 export const ITERATION_FUNCTION_GENERATION_CATALOG = {
   leaves: ['z', 'c', 'n', 'i', 'pi', 'e', 'number'].map((id) => ({ id })),
   unaryFunctions: [
-    'abs', 'Re', 'Im', 'arg', 'abs2', 'conj', 'exp', 'sin', 'tan', 'cos', 'sinh', 'cosh', 'tanh',
-    'sqrt', 'atanSqrt', 'zAt', 'zDelay', 'zeta', 'fract', 'fold', 'log', 'ln',
+    'abs',
+    'Re',
+    'Im',
+    'arg',
+    'abs2',
+    'conj',
+    'exp',
+    'sin',
+    'tan',
+    'cos',
+    'sinh',
+    'cosh',
+    'tanh',
+    'sqrt',
+    'atanSqrt',
+    'zAt',
+    'zDelay',
+    'zeta',
+    'fract',
+    'fold',
+    'log',
+    'ln',
   ].map((id) => ({ id })),
   binaryFunctions: ['mod', 'rotate', 'boxFold'].map((id) => ({ id })),
   operators: ['+', '-', '*', '/', '^'],
 }
 
-const RIEMANN_ZETA_CPU_SOURCE = `
-            const complexZeta = (s) => {
-              // Euler-Maclaurin analytic continuation with six Bernoulli corrections.
-              if (Math.hypot(s[0] - 1, s[1]) < 1e-12) return [1e20, 0];
-              const terms = 12;
-              const coefficients = [
-                1 / 12,
-                -1 / 720,
-                1 / 30240,
-                -1 / 1209600,
-                1 / 47900160,
-                -691 / 1307674368000,
-              ];
-              const powPositiveBase = (base, exponent) => {
-                const logBase = Math.log(base);
-                const magnitude = Math.exp(exponent[0] * logBase);
-                const angle = exponent[1] * logBase;
-                return [magnitude * Math.cos(angle), magnitude * Math.sin(angle)];
-              };
+const SAFE_EPS = 1e-12
+const MAX_FORMULA_LENGTH = 2048
+const MAX_FORMULA_DEPTH = 64
+const MAX_GPU_HISTORY_DELAY = 1024
 
-              let result = [0, 0];
-              for (let k = 1; k < terms; k++) {
-                const term = powPositiveBase(k, [-s[0], -s[1]]);
-                result[0] += term[0];
-                result[1] += term[1];
-              }
+const complexAdd = (a, b) => [a[0] + b[0], a[1] + b[1]]
+const complexSubtract = (a, b) => [a[0] - b[0], a[1] - b[1]]
+const complexMultiply = (a, b) => [a[0] * b[0] - a[1] * b[1], a[0] * b[1] + a[1] * b[0]]
+const complexDivide = (a, b) => {
+  const denom = Math.max(b[0] * b[0] + b[1] * b[1], SAFE_EPS)
+  return [(a[0] * b[0] + a[1] * b[1]) / denom, (a[1] * b[0] - a[0] * b[1]) / denom]
+}
 
-              const tail = complexDivide(powPositiveBase(terms, [1 - s[0], -s[1]]), [s[0] - 1, s[1]]);
-              const halfTerm = powPositiveBase(terms, [-s[0], -s[1]]);
-              result[0] += tail[0] + 0.5 * halfTerm[0];
-              result[1] += tail[1] + 0.5 * halfTerm[1];
+const complexPower = (a, n) => {
+  if (typeof n === 'number' && Number.isInteger(n)) {
+    if (n === 2) return complexMultiply(a, a)
+    if (n === 0) return [1, 0]
+    if (n === 1) return a
+    if (n === 3) {
+      const a2 = complexMultiply(a, a)
+      return complexMultiply(a, a2)
+    }
+    if (n === 4) {
+      const a2 = complexMultiply(a, a)
+      return complexMultiply(a2, a2)
+    }
+    if (n > 0) {
+      let result = [1, 0]
+      let base = a
+      let exp = n
+      while (exp > 0) {
+        if (exp % 2 === 1) result = complexMultiply(result, base)
+        exp = Math.floor(exp / 2)
+        if (exp > 0) base = complexMultiply(base, base)
+      }
+      return result
+    }
+    if (n < 0) {
+      const pos = complexPower(a, -n)
+      const denomRaw = pos[0] * pos[0] + pos[1] * pos[1]
+      const denom = Math.max(denomRaw, SAFE_EPS)
+      return [pos[0] / denom, -pos[1] / denom]
+    }
+  }
+  // 分数乗で log(0) が起きないよう、底 0 の場合を個別に扱う
+  if (a[0] === 0 && a[1] === 0) {
+    if (typeof n === 'number') {
+      if (n > 0) return [0, 0]
+      if (n === 0) return [1, 0]
+      // 0 の負べきは発散扱いにする
+      return [1e20, 0]
+    }
+    if (Array.isArray(n) && n[1] === 0) {
+      if (n[0] > 0) return [0, 0]
+      if (n[0] === 0) return [1, 0]
+      return [1e20, 0]
+    }
+    // 一般的な複素指数のフォールバック
+    return [0, 0]
+  }
+  const complexLog = (x) => {
+    // Math.hypot でオーバーフローを防ぎ、r≈1 では log1p を使う
+    const r = Math.hypot(x[0], x[1])
+    const theta = r === 0 ? 0 : Math.atan2(x[1], x[0])
+    return [r === 0 ? -Infinity : Math.abs(r - 1) < 0.5 ? Math.log1p(r - 1) : Math.log(r), theta]
+  }
+  let b = typeof n === 'number' ? [n, 0] : n
+  if (b[1] === 0 && Number.isFinite(b[0]) && Number.isInteger(b[0])) {
+    const intN = b[0]
+    if (intN === 0) return [1, 0]
+    if (intN === 1) return a
+    if (intN === 2) return complexMultiply(a, a)
+    if (Math.abs(intN) > 64) return complexPower(a, intN)
+    if (intN < 0) {
+      let result = [1, 0]
+      for (let i = 0; i < Math.abs(intN); i++) result = complexMultiply(result, a)
+      const denom = result[0] * result[0] + result[1] * result[1]
+      return [result[0] / denom, -result[1] / denom]
+    }
+    let result = [1, 0]
+    for (let i = 0; i < intN; i++) result = complexMultiply(result, a)
+    return result
+  }
+  const loga = complexLog(a)
+  const mul = complexMultiply(b, loga)
+  return complexExp(mul)
+}
 
-              let rising = [s[0], s[1]];
-              for (let r = 1; r <= coefficients.length; r++) {
-                if (r > 1) {
-                  rising = complexMultiply(rising, [s[0] + 2 * r - 3, s[1]]);
-                  rising = complexMultiply(rising, [s[0] + 2 * r - 2, s[1]]);
-                }
-                const power = powPositiveBase(terms, [-s[0] - 2 * r + 1, -s[1]]);
-                const correction = complexMultiply(rising, power);
-                result[0] += coefficients[r - 1] * correction[0];
-                result[1] += coefficients[r - 1] * correction[1];
-              }
-              return result;
-            };
-`
+const complexPowerOptimized = (a, n) => {
+  if (typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= 4) {
+    if (n === 0) return [1, 0]
+    if (n === 1) return a
+    if (n === 2) return complexMultiply(a, a)
+    if (n === 3) {
+      const a2 = complexMultiply(a, a)
+      return complexMultiply(a, a2)
+    }
+    if (n === 4) {
+      const a2 = complexMultiply(a, a)
+      return complexMultiply(a2, a2)
+    }
+  }
+  // 分数乗 / 複素指数の場合、底が 0 のときは特別扱い
+  if (a[0] === 0 && a[1] === 0) {
+    if (typeof n === 'number') {
+      if (n > 0) return [0, 0]
+      if (n === 0) return [1, 0]
+      return [1e20, 0]
+    }
+    if (Array.isArray(n) && n[1] === 0) {
+      if (n[0] > 0) return [0, 0]
+      if (n[0] === 0) return [1, 0]
+      return [1e20, 0]
+    }
+    return [0, 0]
+  }
+  // 複雑なケースのフォールバック
+  const complexLog = (x) => {
+    const r = Math.hypot(x[0], x[1])
+    const theta = r === 0 ? 0 : Math.atan2(x[1], x[0])
+    // r≈1 のとき log1p(r-1) で情報落ちを抑える
+    return [r === 0 ? -Infinity : Math.abs(r - 1) < 0.5 ? Math.log1p(r - 1) : Math.log(r), theta]
+  }
+  const complexExp = (x) => {
+    const expReal = Math.exp(x[0])
+    return [expReal * Math.cos(x[1]), expReal * Math.sin(x[1])]
+  }
+  const loga = complexLog(a)
+  const mul = complexMultiply(typeof n === 'number' ? [n, 0] : n, loga)
+  return complexExp(mul)
+}
+
+// Math.hypot を使って大きい値でも安全に絶対値を求める
+const complexAbs = (a) => Math.hypot(a[0], a[1])
+const complexSqrt = (a) => {
+  const r = Math.sqrt(complexAbs(a))
+  const theta = r === 0 ? 0 : Math.atan2(a[1], a[0]) / 2
+  return [r * Math.cos(theta), r * Math.sin(theta)]
+}
+const complexAtanSqrt = (a) => {
+  const r = Math.sqrt(complexAbs(a))
+  const theta = a[0] === 0 && a[1] === 0 ? 0 : Math.atan(a[1] / a[0]) / 2
+  return [r * Math.cos(theta), r * Math.sin(theta)]
+}
+const complexLog = (a) => {
+  const r = complexAbs(a)
+  const theta = r === 0 ? 0 : Math.atan2(a[1], a[0])
+  // r≈1 のときは log1p(r-1) で精度低下を抑える
+  return [r === 0 ? -Infinity : Math.abs(r - 1) < 0.5 ? Math.log1p(r - 1) : Math.log(r), theta]
+}
+const complexLog10 = (a) => {
+  const logNat = complexLog(a)
+  const log10 = Math.log(10)
+  return [logNat[0] / log10, logNat[1] / log10]
+}
+const complexConj = (a) => [a[0], -a[1]]
+const complexRe = (a) => a[0]
+const complexIm = (a) => a[1]
+const complexExp = (a) => {
+  const expReal = Math.exp(a[0])
+  return [expReal * Math.cos(a[1]), expReal * Math.sin(a[1])]
+}
+const complexSin = (a) => [Math.sin(a[0]) * Math.cosh(a[1]), Math.cos(a[0]) * Math.sinh(a[1])]
+const complexCos = (a) => [Math.cos(a[0]) * Math.cosh(a[1]), -Math.sin(a[0]) * Math.sinh(a[1])]
+const complexTan = (a) => complexDivide(complexSin(a), complexCos(a))
+const complexSinh = (a) => [Math.sinh(a[0]) * Math.cos(a[1]), Math.cosh(a[0]) * Math.sin(a[1])]
+const complexCosh = (a) => [Math.cosh(a[0]) * Math.cos(a[1]), Math.sinh(a[0]) * Math.sin(a[1])]
+const complexTanh = (a) => complexDivide(complexSinh(a), complexCosh(a))
+const complexScalar = (a) => (Array.isArray(a) || a instanceof Float64Array ? a[0] : a)
+const complexArg = (a) => Math.atan2(a[1] ?? 0, a[0] ?? a)
+const complexAbs2 = (a) => {
+  const x = Array.isArray(a) || a instanceof Float64Array ? a[0] : a
+  const y = Array.isArray(a) || a instanceof Float64Array ? a[1] : 0
+  return x * x + y * y
+}
+const complexFract = (a) => [a[0] - Math.floor(a[0]), a[1] - Math.floor(a[1])]
+const safeMod = (x, y) => (y === 0 ? 0 : x - y * Math.floor(x / y))
+const complexMod = (a, b) => {
+  const bx = Array.isArray(b) || b instanceof Float64Array ? b[0] : b
+  const by = Array.isArray(b) || b instanceof Float64Array ? b[1] : bx
+  return [safeMod(a[0], bx), safeMod(a[1], by)]
+}
+const complexRotate = (a, angle) => {
+  const theta = complexScalar(angle)
+  const imaginaryAngle = Array.isArray(angle) || angle instanceof Float64Array ? angle[1] : 0
+  const scale = imaginaryAngle === 0 ? 1 : Math.exp(-imaginaryAngle)
+  return rotateWithCoefficients(a, Math.cos(theta), Math.sin(theta), scale)
+}
+const rotateWithCoefficients = (a, cos, sin, scale) => [
+  (a[0] * cos - a[1] * sin) * scale,
+  (a[0] * sin + a[1] * cos) * scale,
+]
+const complexFold = (a) => [Math.abs(a[0]), Math.abs(a[1])]
+const complexBoxFold = (a, radius) => {
+  const r = Math.abs(complexScalar(radius))
+  const foldValue = (v) => (v > r ? 2 * r - v : v < -r ? -2 * r - v : v)
+  return [foldValue(a[0]), foldValue(a[1])]
+}
+
+const complexZeta = (s) => {
+  // ベルヌーイ数による補正を使い、オイラー・マクローリン公式で解析接続する。
+  if (Math.hypot(s[0] - 1, s[1]) < 1e-12) return [1e20, 0]
+  const terms = 12
+  const coefficients = [1 / 12, -1 / 720, 1 / 30240, -1 / 1209600, 1 / 47900160, -691 / 1307674368000]
+  const powPositiveBase = (base, exponent) => {
+    const logBase = Math.log(base)
+    const magnitude = Math.exp(exponent[0] * logBase)
+    const angle = exponent[1] * logBase
+    return [magnitude * Math.cos(angle), magnitude * Math.sin(angle)]
+  }
+
+  let result = [0, 0]
+  for (let k = 1; k < terms; k++) {
+    const term = powPositiveBase(k, [-s[0], -s[1]])
+    result[0] += term[0]
+    result[1] += term[1]
+  }
+
+  const tail = complexDivide(powPositiveBase(terms, [1 - s[0], -s[1]]), [s[0] - 1, s[1]])
+  const halfTerm = powPositiveBase(terms, [-s[0], -s[1]])
+  result[0] += tail[0] + 0.5 * halfTerm[0]
+  result[1] += tail[1] + 0.5 * halfTerm[1]
+
+  let rising = [s[0], s[1]]
+  for (let r = 1; r <= coefficients.length; r++) {
+    if (r > 1) {
+      rising = complexMultiply(rising, [s[0] + 2 * r - 3, s[1]])
+      rising = complexMultiply(rising, [s[0] + 2 * r - 2, s[1]])
+    }
+    const power = powPositiveBase(terms, [-s[0] - 2 * r + 1, -s[1]])
+    const correction = complexMultiply(rising, power)
+    result[0] += coefficients[r - 1] * correction[0]
+    result[1] += coefficients[r - 1] * correction[1]
+  }
+  return result
+}
+
+const formulaNames = new Set([
+  ...Object.values(ITERATION_FUNCTION_GENERATION_CATALOG)
+    .flat()
+    .map((entry) => (entry.id ?? '').toLowerCase()),
+  'delayz',
+  'floor',
+  'min',
+  'max',
+  'clamp',
+  'factorial',
+])
+
+function normalizeFormulaInput(input) {
+  if (typeof input !== 'string' || input.length > MAX_FORMULA_LENGTH || !input.trim()) {
+    throw new Error('Invalid iteration function length')
+  }
+  const expr = input.trim()
+  let depth = 0
+  for (const [token] of expr.matchAll(/\s+|(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|[a-z][a-z0-9]*|[^\s]/gi)) {
+    if (token === '(' && ++depth > MAX_FORMULA_DEPTH) throw new Error('Iteration function is nested too deeply')
+    if (token === ')' && --depth < 0) throw new Error('Unbalanced parentheses')
+    if (/^[a-z]/i.test(token)) {
+      if (!formulaNames.has(token.toLowerCase())) throw new Error(`Unsupported function or variable: ${token}`)
+    } else if (!/^(?:[\s()+*/^,!|\-]+|\d|\.\d)/.test(token)) {
+      throw new Error('Unsupported character in iteration function')
+    }
+  }
+  if (depth !== 0) throw new Error('Unbalanced parentheses')
+  return expr
+}
+
+const formulaOperations = new Map(
+  Object.entries({
+    complexAbs,
+    complexAbs2,
+    complexAdd,
+    complexArg,
+    complexAtanSqrt,
+    complexBoxFold,
+    complexConj,
+    complexCos,
+    complexCosh,
+    complexDivide,
+    complexExp,
+    complexFactorial,
+    complexFold,
+    complexFract,
+    complexIm,
+    complexLog,
+    complexLog10,
+    complexMod,
+    complexMultiply,
+    complexPower,
+    complexRe,
+    complexRotate,
+    complexSin,
+    complexSinh,
+    complexSqrt,
+    complexSubtract,
+    complexTan,
+    complexTanh,
+    complexZeta,
+  }),
+)
+
+const formulaValues = new Map([
+  ['z', (frame) => frame.z],
+  ['c', (frame) => frame.c],
+  ['cReal', (frame) => frame.c[0]],
+  ['cImag', (frame) => frame.c[1]],
+  ['iterIndex', (frame) => frame.index],
+])
+
+// CPU と WGSL で共有する変換済みの式を、数値・ペア・許可関数だけの文法で検証する。
+function parseFormulaEvaluation(code, optimized = false) {
+  if (code.length > 16 * MAX_FORMULA_LENGTH) throw new Error('Iteration function is too complex')
+  const tokens = code.matchAll(/\s+|Math\.(?:PI|E)\b|-?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|[a-z][a-z0-9]*|[^\s]/gi)
+  const constantPairs = new WeakSet()
+  function constant(value) {
+    if (Array.isArray(value)) constantPairs.add(value)
+    return Object.assign(() => value, { constant: value })
+  }
+  let token
+  function advance() {
+    do {
+      token = tokens.next().value?.[0]
+    } while (token && /^\s/.test(token))
+  }
+  function expect(expected) {
+    if (token !== expected) throw new Error(`Expected ${expected} in iteration function`)
+    advance()
+  }
+  function read(depth = 0) {
+    if (!token || depth > 2 * MAX_FORMULA_DEPTH) throw new Error('Invalid or overly complex iteration function')
+    const name = token
+    advance()
+    if (NUMBER_LITERAL_PATTERN.test(name)) {
+      const value = Number(name)
+      if (!Number.isFinite(value)) throw new Error('Iteration function number must be finite')
+      return constant(value)
+    }
+    if (name === 'Math.PI') return constant(Math.PI)
+    if (name === 'Math.E') return constant(Math.E)
+    if (name === '[') {
+      const real = read(depth + 1)
+      expect(',')
+      const imaginary = read(depth + 1)
+      expect(']')
+      if (real.constant !== undefined && imaginary.constant !== undefined) return constant([real.constant, imaginary.constant])
+      const pair = (frame) => [real(frame), imaginary(frame)]
+      if (imaginary.constant === 0) pair.real = real
+      return pair
+    }
+    const variable = formulaValues.get(name)
+    if (variable) return variable
+    if (name === 'complexZAt' || name === 'complexZDelay') {
+      expect('(')
+      const argument = read(depth + 1)
+      expect(')')
+      return (frame) => {
+        const step = Math.max(0, Math.trunc(complexScalar(argument(frame))))
+        return frame.history?.[name === 'complexZAt' ? step : frame.index - step] || [0, 0]
+      }
+    }
+    const operation = name === 'complexPower' && optimized ? complexPowerOptimized : formulaOperations.get(name)
+    if (!operation) throw new Error(`Unsupported term in iteration function: ${name}`)
+    expect('(')
+    const left = read(depth + 1)
+    if (operation.length === 1) {
+      expect(')')
+      if (left.constant !== undefined) return constant(operation(left.constant))
+      return (frame) => operation(left(frame))
+    }
+    expect(',')
+    const right = read(depth + 1)
+    expect(')')
+    if (left.constant !== undefined && right.constant !== undefined) return constant(operation(left.constant, right.constant))
+    if (name === 'complexMultiply' && left === right) {
+      return (frame) => {
+        const value = left(frame)
+        return complexMultiply(value, value)
+      }
+    }
+    if (name === 'complexRotate' && right.constant !== undefined) {
+      const angle = right.constant
+      const theta = complexScalar(angle)
+      const cos = Math.cos(theta)
+      const sin = Math.sin(theta)
+      const scale = Math.exp(-(Array.isArray(angle) ? angle[1] : 0))
+      return (frame) => rotateWithCoefficients(left(frame), cos, sin, scale)
+    }
+    if (name === 'complexRotate' && right.real) {
+      const angle = right.real
+      return (frame) => {
+        const value = left(frame)
+        const theta = angle(frame)
+        return rotateWithCoefficients(value, Math.cos(theta), Math.sin(theta), 1)
+      }
+    }
+    return (frame) => operation(left(frame), right(frame))
+  }
+  advance()
+  const evaluate = read()
+  if (token !== undefined) throw new Error('Unexpected input after iteration function')
+  return { evaluate, constantPairs }
+}
+
+function compileFormulaEvaluation(code, optimized, usesHistory) {
+  const { evaluate, constantPairs } = parseFormulaEvaluation(code, optimized)
+  const frame = { z: [0, 0], c: [0, 0], index: 0, history: null }
+  const compiled = (zReal, zImag, cReal, cImag, n, history) => {
+    frame.c[0] = cReal
+    frame.c[1] = cImag
+    frame.index = Number.isFinite(n) ? n : 0
+    if (usesHistory) {
+      frame.history = history?.z ?? []
+      frame.z = [zReal, zImag]
+      frame.history[frame.index] = frame.z
+    } else {
+      frame.z[0] = zReal
+      frame.z[1] = zImag
+    }
+    const result = evaluate(frame)
+    frame.history = null
+    // 呼び出し先が保持する結果を次の反復で上書きしない。
+    if ((!usesHistory && result === frame.z) || result === frame.c || constantPairs.has(result)) {
+      return [result[0], result[1]]
+    }
+    return result
+  }
+  const result = compiled(0, 0, 0, 0)
+  if (!Array.isArray(result) || result.length !== 2 || result.some((value) => typeof value !== 'number')) {
+    throw new Error('Iteration function must return two numbers')
+  }
+  return compiled
+}
 
 // 再コンパイルを避けるためのキャッシュ
 export const functionCache = new Map()
@@ -88,17 +490,6 @@ export const functionCache = new Map()
  */
 export function usesIterationHistory(functionStr) {
   return /\b(?:zAt|zDelay|delayZ)\s*\(/i.test(functionStr || '')
-}
-
-function historySource(expr) {
-  if (!usesIterationHistory(expr)) return ''
-  return `
-    const zHistory = history?.z || [];
-    zHistory[iterIndex] = [zReal, zImag];
-    const historyIndex = (step) => Math.max(0, Math.trunc(complexScalar(step)));
-    const complexZAt = (step) => zHistory[historyIndex(step)] || [0, 0];
-    const complexZDelay = (step) => zHistory[iterIndex - historyIndex(step)] || [0, 0];
-  `
 }
 
 /** GPU で確保する軌道履歴を抽出する。GPU は静的な非負整数の添字だけを扱う。 */
@@ -113,11 +504,12 @@ export function getIterationHistoryRequirements(functionStr) {
       continue
     }
     const index = Number(indexText)
-    if (!Number.isSafeInteger(index)) {
+    const isDelay = match[1].toLowerCase() !== 'zat'
+    if (!Number.isSafeInteger(index) || (isDelay && index > MAX_GPU_HISTORY_DELAY)) {
       requirements.supportedOnGpu = false
       continue
     }
-    const target = match[1].toLowerCase() === 'zat' ? requirements.zAt : requirements.zDelay
+    const target = isDelay ? requirements.zDelay : requirements.zAt
     if (!target.includes(index)) target.push(index)
   }
   requirements.zAt.sort((a, b) => a - b)
@@ -162,244 +554,22 @@ const patternMap = new Map([
 ])
 
 /**
- * AST 最適化を使ってカスタム反復関数をパースし、コンパイルする
- * @param {string} functionStr - 関数文字列（例: "z*z + c"）
- * @returns {Function} (zReal, zImag, cReal, cImag, n, history) を受け取り [newReal, newImag] を返す関数
+ * 数式を許可された演算のクロージャへ変換する。
  */
 export function compileIterationFunction(functionStr) {
-  // まずキャッシュを確認する
-  if (functionCache.has(functionStr)) {
-    return functionCache.get(functionStr)
-  }
+  if (functionCache.has(functionStr)) return functionCache.get(functionStr)
 
-  // 関数文字列を正規化する
-  const expr = functionStr.trim()
-
-  // よく使う式は高速経路で処理する
+  const expr = normalizeFormulaInput(functionStr)
   const normalized = expr.toLowerCase().replace(/\s+/g, '')
-
-  // 既知パターンに合えば専用実装へ振り分ける
-  const compiledFunc = matchAndCompilePattern(normalized, expr)
-
-  if (compiledFunc) {
-    // 結果をキャッシュする
-    if (functionCache.size >= CACHE_CONFIG.MAX_SIZE) {
-      // 一番古いものを削除する
-      const firstKey = functionCache.keys().next().value
-      functionCache.delete(firstKey)
-    }
-    functionCache.set(functionStr, compiledFunc)
-    return compiledFunc
+  const optimized = matchAndCompilePattern(normalized)
+  const compiled =
+    optimized ??
+    compileFormulaEvaluation(parseExpression(expr), analyzeComplexity(expr) <= 10, usesIterationHistory(expr))
+  if (functionCache.size >= CACHE_CONFIG.MAX_SIZE) {
+    functionCache.delete(functionCache.keys().next().value)
   }
-
-  // 未キャッシュの式は AST 最適化を試す
-  try {
-    const optimizedFunc = createOptimizedFunction(expr)
-    if (optimizedFunc) {
-      functionCache.set(functionStr, optimizedFunc)
-      return optimizedFunc
-    }
-  } catch (e) {
-    console.warn('AST 最適化に失敗したため標準パーサーへ戻します:', e.message)
-  }
-
-  // 標準パーサーへフォールバックする
-  try {
-    const jsCode = parseExpression(expr)
-
-    // 複雑な式でも扱えるように関数本体を組み立てる
-    const functionBody = `
-            // 速度優先の簡略複素数演算
-            const complexAdd = (a, b) => [a[0] + b[0], a[1] + b[1]];
-            const complexSubtract = (a, b) => [a[0] - b[0], a[1] - b[1]];
-            const complexMultiply = (a, b) => [a[0] * b[0] - a[1] * b[1], a[0] * b[1] + a[1] * b[0]];
-      const complexDivide = (a, b) => {
-        // 0 除算や Inf を避けるため分母を下限付きで扱う
-        const denomRaw = b[0] * b[0] + b[1] * b[1];
-        const denom = Math.max(denomRaw, ${NUMERIC_CONFIG.SAFE_EPS});
-        return [(a[0] * b[0] + a[1] * b[1]) / denom, (a[1] * b[0] - a[0] * b[1]) / denom];
-      };
-            const complexPower = (a, n) => {
-        if (typeof n === 'number' && Number.isInteger(n)) {
-          if (n === 2) return complexMultiply(a, a);
-          if (n === 0) return [1, 0];
-          if (n === 1) return a;
-          if (n === 3) {
-            const a2 = complexMultiply(a, a);
-            return complexMultiply(a, a2);
-          }
-          if (n === 4) {
-            const a2 = complexMultiply(a, a);
-            return complexMultiply(a2, a2);
-          }
-          if (n > 0) {
-            let result = [1, 0];
-            let base = a;
-            let exp = n;
-            while (exp > 0) {
-              if (exp & 1) result = complexMultiply(result, base);
-              exp >>= 1;
-              if (exp > 0) base = complexMultiply(base, base);
-            }
-            return result;
-          }
-          if (n < 0) {
-            const pos = complexPower(a, -n);
-            const denomRaw = pos[0]*pos[0] + pos[1]*pos[1];
-            const denom = Math.max(denomRaw, ${NUMERIC_CONFIG.SAFE_EPS});
-            return [pos[0]/denom, -pos[1]/denom];
-          }
-        }
-        // 分数乗で log(0) が起きないよう、底 0 の場合を個別に扱う
-        if (a[0] === 0 && a[1] === 0) {
-          if (typeof n === 'number') {
-            if (n > 0) return [0, 0];
-            if (n === 0) return [1, 0];
-            // 0 の負べきは発散扱いにする
-            return [1e20, 0];
-          }
-          if (Array.isArray(n) && n[1] === 0) {
-            if (n[0] > 0) return [0, 0];
-            if (n[0] === 0) return [1, 0];
-            return [1e20, 0];
-          }
-          // 一般的な複素指数のフォールバック
-          return [0, 0];
-        }
-        const complexLog = (x) => {
-          // Math.hypot でオーバーフローを防ぎ、r≈1 では log1p を使う
-          const r = Math.hypot(x[0], x[1]);
-          const theta = r === 0 ? 0 : Math.atan2(x[1], x[0]);
-          return [r === 0 ? -Infinity : Math.abs(r - 1) < 0.5 ? Math.log1p(r - 1) : Math.log(r), theta];
-        };
-        let b = typeof n === 'number' ? [n, 0] : n;
-        if (b[1] === 0 && Number.isFinite(b[0]) && Number.isInteger(b[0])) {
-          const intN = b[0];
-          if (intN === 0) return [1, 0];
-          if (intN === 1) return a;
-          if (intN === 2) return complexMultiply(a, a);
-          if (intN < 0) {
-            let result = [1, 0];
-            for (let i = 0; i < Math.abs(intN); i++) result = complexMultiply(result, a);
-            const denom = result[0] * result[0] + result[1] * result[1];
-            return [result[0] / denom, -result[1] / denom];
-          }
-          let result = [1, 0];
-          for (let i = 0; i < intN; i++) result = complexMultiply(result, a);
-          return result;
-        }
-        const loga = complexLog(a);
-        const mul = complexMultiply(b, loga);
-        return complexExp(mul);
-            };
-            // Math.hypot を使って大きい値でも安全に絶対値を求める
-            const complexAbs = (a) => Math.hypot(a[0], a[1]);
-            const complexSqrt = (a) => {
-                const r = Math.sqrt(complexAbs(a));
-                const theta = r === 0 ? 0 : Math.atan2(a[1], a[0]) / 2;
-                return [r * Math.cos(theta), r * Math.sin(theta)];
-            };
-            const complexAtanSqrt = (a) => {
-                const r = Math.sqrt(complexAbs(a));
-                const theta = a[0] === 0 && a[1] === 0 ? 0 : Math.atan(a[1] / a[0]) / 2;
-                return [r * Math.cos(theta), r * Math.sin(theta)];
-            };
-            const complexLog = (a) => {
-                const r = complexAbs(a);
-                const theta = r === 0 ? 0 : Math.atan2(a[1], a[0]);
-                // r≈1 のときは log1p(r-1) で精度低下を抑える
-                return [r === 0 ? -Infinity : Math.abs(r - 1) < 0.5 ? Math.log1p(r - 1) : Math.log(r), theta];
-            };
-            const complexLog10 = (a) => {
-                const logNat = complexLog(a);
-                const log10 = Math.log(10);
-                return [logNat[0] / log10, logNat[1] / log10];
-            };
-            const complexConj = (a) => [a[0], -a[1]];
-            const complexRe = (a) => a[0];
-            const complexIm = (a) => a[1];
-            const complexExp = (a) => {
-                const expReal = Math.exp(a[0]);
-                return [expReal * Math.cos(a[1]), expReal * Math.sin(a[1])];
-            };
-            const complexSin = (a) => [Math.sin(a[0]) * Math.cosh(a[1]), Math.cos(a[0]) * Math.sinh(a[1])];
-            const complexCos = (a) => [Math.cos(a[0]) * Math.cosh(a[1]), -Math.sin(a[0]) * Math.sinh(a[1])];
-            const complexTan = (a) => complexDivide(complexSin(a), complexCos(a));
-            const complexSinh = (a) => [Math.sinh(a[0]) * Math.cos(a[1]), Math.cosh(a[0]) * Math.sin(a[1])];
-            const complexCosh = (a) => [Math.cosh(a[0]) * Math.cos(a[1]), Math.sinh(a[0]) * Math.sin(a[1])];
-            const complexTanh = (a) => complexDivide(complexSinh(a), complexCosh(a));
-            const complexScalar = (a) => Array.isArray(a) || a instanceof Float64Array ? a[0] : a;
-            const complexArg = (a) => Math.atan2(a[1] ?? 0, a[0] ?? a);
-            const complexAbs2 = (a) => {
-              const x = Array.isArray(a) || a instanceof Float64Array ? a[0] : a;
-              const y = Array.isArray(a) || a instanceof Float64Array ? a[1] : 0;
-              return x * x + y * y;
-            };
-            const complexFract = (a) => [a[0] - Math.floor(a[0]), a[1] - Math.floor(a[1])];
-            const safeMod = (x, y) => y === 0 ? 0 : x - y * Math.floor(x / y);
-            const complexMod = (a, b) => {
-              const bx = Array.isArray(b) || b instanceof Float64Array ? b[0] : b;
-              const by = Array.isArray(b) || b instanceof Float64Array ? b[1] : bx;
-              return [safeMod(a[0], bx), safeMod(a[1], by)];
-            };
-            const complexRotate = (a, angle) => {
-              const theta = complexScalar(angle);
-              const cs = Math.cos(theta);
-              const sn = Math.sin(theta);
-              // rotate(a, angle) = a * exp(i * angle), including complex angles.
-              const rotated = [a[0] * cs - a[1] * sn, a[0] * sn + a[1] * cs];
-              const imaginaryAngle = Array.isArray(angle) || angle instanceof Float64Array ? angle[1] : 0;
-              if (imaginaryAngle === 0) return rotated;
-              const scale = Math.exp(-imaginaryAngle);
-              return [rotated[0] * scale, rotated[1] * scale];
-            };
-            const complexFold = (a) => [Math.abs(a[0]), Math.abs(a[1])];
-            const complexBoxFold = (a, radius) => {
-              const r = Math.abs(complexScalar(radius));
-              const foldValue = (v) => v > r ? 2 * r - v : v < -r ? -2 * r - v : v;
-              return [foldValue(a[0]), foldValue(a[1])];
-            };
-            ${RIEMANN_ZETA_CPU_SOURCE}
-            const z = [zReal, zImag];
-            const c = [cReal, cImag];
-            const iterIndex = Number.isFinite(n) ? n : 0;
-            ${historySource(expr)}
-
-            ${jsCode}
-        `
-
-    const compiledFunc = new Function('complexFactorial', 'zReal', 'zImag', 'cReal', 'cImag', 'n', 'history', functionBody)
-      .bind(null, complexFactorial)
-
-    // 生成した関数が数値ペアを返すか簡単に確認する
-    try {
-      const testResult = compiledFunc(0, 0, 0, 0)
-      if ((!Array.isArray(testResult) && !(testResult instanceof Float64Array)) || testResult.length !== 2) {
-        throw new Error('Function must return an array of two numbers [real, imag]')
-      }
-      if (typeof testResult[0] !== 'number' || typeof testResult[1] !== 'number') {
-        throw new Error('Function must return numeric values')
-      }
-    } catch (testError) {
-      console.error('Compiled function test failed:', testError)
-      console.error('Generated code:', jsCode)
-      console.error('Full function body:', functionBody)
-      throw new Error(
-        `Invalid iteration function: ${testError.message}\n\nGenerated code may contain syntax errors. Please check your expression.`,
-      )
-    }
-
-    // 結果をキャッシュする
-    functionCache.set(functionStr, compiledFunc)
-    return compiledFunc
-  } catch (e) {
-    console.error('Failed to compile iteration function:', e)
-    console.error('Input expression:', functionStr)
-    console.error('Normalized expression:', expr)
-
-    // 呼び出し側で扱いやすいメッセージにして投げ直す
-    throw new Error(`カスタム関数のパースに失敗しました: ${e.message}\n入力式: ${functionStr}`)
-  }
+  functionCache.set(functionStr, compiled)
+  return compiled
 }
 
 /**
@@ -411,7 +581,7 @@ export function compileIterationFunction(functionStr) {
  */
 export function getParsedExpression(functionStr) {
   // compileIterationFunction と同様に入力を正規化する
-  const expr = functionStr.trim()
+  const expr = normalizeFormulaInput(functionStr)
   const normalized = expr.toLowerCase().replace(/\s+/g, '')
   // まずは既知パターンに当てる
   if (patternMap.has(normalized)) {
@@ -436,192 +606,9 @@ export function getParsedExpression(functionStr) {
     }
   }
 
-  // 一般式の場合は内部 parseExpression を呼び出して右辺式を抜き出す
-  try {
-    const code = parseExpression(expr)
-    // parseExpression は `const result = <expr>;\nreturn result;` 形式の文字列を返す
-    const m = code.match(/const\s+result\s*=\s*([\s\S]*?);\s*return\s+result;/)
-    if (m?.[1]) {
-      return m[1].trim()
-    }
-    return code
-  } catch (e) {
-    throw new Error('Failed to parse expression for WGSL: ' + e.message)
-  }
-}
-
-/**
- * AST ベースの解析で最適化された関数を生成する
- * @param {string} expr - 最適化対象の式
- * @returns {Function|null} - 最適化済み関数、または失敗時は null
- */
-function createOptimizedFunction(expr) {
-  try {
-    // 単純な AST 解析: 演算子と複雑度をカウント
-    const complexity = analyzeComplexity(expr)
-
-    // 複雑すぎる式はフォールバック用に null を返す
-    if (complexity > 10) {
-      return null
-    }
-
-    // 適度に複雑な式は最適化を試みる
-    const optimizedCode = optimizeExpression(expr)
-
-    if (!optimizedCode) {
-      return null
-    }
-
-    // 最適化された関数本体を生成
-    const functionBody = `
-            // 最適化した複素数演算 (オーバーヘッド最小)
-            const complexAdd = (a, b) => [a[0] + b[0], a[1] + b[1]];
-            const complexSubtract = (a, b) => [a[0] - b[0], a[1] - b[1]];
-            const complexMultiply = (a, b) => [a[0] * b[0] - a[1] * b[1], a[0] * b[1] + a[1] * b[0]];
-      const SAFE_EPS = 1e-12;
-      const complexDivide = (a, b) => {
-        // WGSL の挙動に合わせ、分母を下限付きで扱って 0 除算を回避
-        const denomRaw = b[0] * b[0] + b[1] * b[1];
-        const denom = Math.max(denomRaw, SAFE_EPS);
-        return [(a[0] * b[0] + a[1] * b[1]) / denom, (a[1] * b[0] - a[0] * b[1]) / denom];
-      };
-            const complexPower = (a, n) => {
-                if (typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= 4) {
-                    if (n === 0) return [1, 0];
-                    if (n === 1) return a;
-                    if (n === 2) return complexMultiply(a, a);
-                    if (n === 3) {
-                        const a2 = complexMultiply(a, a);
-                        return complexMultiply(a, a2);
-                    }
-                    if (n === 4) {
-                        const a2 = complexMultiply(a, a);
-                        return complexMultiply(a2, a2);
-                    }
-                }
-                // 分数乗 / 複素指数の場合、底が 0 のときは特別扱い
-        if (a[0] === 0 && a[1] === 0) {
-          if (typeof n === 'number') {
-            if (n > 0) return [0, 0];
-            if (n === 0) return [1, 0];
-            return [1e20, 0];
-          }
-          if (Array.isArray(n) && n[1] === 0) {
-            if (n[0] > 0) return [0, 0];
-            if (n[0] === 0) return [1, 0];
-            return [1e20, 0];
-          }
-          return [0, 0];
-        }
-                // 複雑なケースのフォールバック
-                const complexLog = (x) => {
-          const r = Math.hypot(x[0], x[1]);
-          const theta = r === 0 ? 0 : Math.atan2(x[1], x[0]);
-          // r≈1 のとき log1p(r-1) で情報落ちを抑える
-          return [r === 0 ? -Infinity : Math.abs(r - 1) < 0.5 ? Math.log1p(r - 1) : Math.log(r), theta];
-        };
-                const complexExp = (x) => {
-                    const expReal = Math.exp(x[0]);
-                    return [expReal * Math.cos(x[1]), expReal * Math.sin(x[1])];
-                };
-                const loga = complexLog(a);
-                const mul = complexMultiply(typeof n === 'number' ? [n, 0] : n, loga);
-                return complexExp(mul);
-            };
-            // Math.hypot で大きな値でもオーバーフローせずに絶対値を計算
-            const complexAbs = (a) => Math.hypot(a[0], a[1]);
-            const complexSqrt = (a) => {
-                const r = Math.sqrt(complexAbs(a));
-                const theta = r === 0 ? 0 : Math.atan2(a[1], a[0]) / 2;
-                return [r * Math.cos(theta), r * Math.sin(theta)];
-            };
-            const complexAtanSqrt = (a) => {
-                const r = Math.sqrt(complexAbs(a));
-                const theta = a[0] === 0 && a[1] === 0 ? 0 : Math.atan(a[1] / a[0]) / 2;
-                return [r * Math.cos(theta), r * Math.sin(theta)];
-            };
-            const complexLog = (a) => {
-                const r = complexAbs(a);
-                const theta = r === 0 ? 0 : Math.atan2(a[1], a[0]);
-                // r≈1 のとき log1p(r-1) で情報落ちを防ぐ（例: r=1.0000001 の正確な log 値）
-                return [r === 0 ? -Infinity : Math.abs(r - 1) < 0.5 ? Math.log1p(r - 1) : Math.log(r), theta];
-            };
-            const complexLog10 = (a) => {
-                const logNat = complexLog(a);
-                const log10 = Math.log(10);
-                return [logNat[0] / log10, logNat[1] / log10];
-            };
-            const complexConj = (a) => [a[0], -a[1]];
-            const complexRe = (a) => a[0];
-            const complexIm = (a) => a[1];
-            const complexExp = (a) => {
-                const expReal = Math.exp(a[0]);
-                return [expReal * Math.cos(a[1]), expReal * Math.sin(a[1])];
-            };
-            const complexSin = (a) => [Math.sin(a[0]) * Math.cosh(a[1]), Math.cos(a[0]) * Math.sinh(a[1])];
-            const complexCos = (a) => [Math.cos(a[0]) * Math.cosh(a[1]), -Math.sin(a[0]) * Math.sinh(a[1])];
-            const complexTan = (a) => complexDivide(complexSin(a), complexCos(a));
-            const complexSinh = (a) => [Math.sinh(a[0]) * Math.cos(a[1]), Math.cosh(a[0]) * Math.sin(a[1])];
-            const complexCosh = (a) => [Math.cosh(a[0]) * Math.cos(a[1]), Math.sinh(a[0]) * Math.sin(a[1])];
-            const complexTanh = (a) => complexDivide(complexSinh(a), complexCosh(a));
-            const complexScalar = (a) => Array.isArray(a) || a instanceof Float64Array ? a[0] : a;
-            const complexArg = (a) => Math.atan2(a[1] ?? 0, a[0] ?? a);
-            const complexAbs2 = (a) => {
-              const x = Array.isArray(a) || a instanceof Float64Array ? a[0] : a;
-              const y = Array.isArray(a) || a instanceof Float64Array ? a[1] : 0;
-              return x * x + y * y;
-            };
-            const complexFract = (a) => [a[0] - Math.floor(a[0]), a[1] - Math.floor(a[1])];
-            const safeMod = (x, y) => y === 0 ? 0 : x - y * Math.floor(x / y);
-            const complexMod = (a, b) => {
-              const bx = Array.isArray(b) || b instanceof Float64Array ? b[0] : b;
-              const by = Array.isArray(b) || b instanceof Float64Array ? b[1] : bx;
-              return [safeMod(a[0], bx), safeMod(a[1], by)];
-            };
-            const complexRotate = (a, angle) => {
-              const theta = complexScalar(angle);
-              const cs = Math.cos(theta);
-              const sn = Math.sin(theta);
-              // rotate(a, angle) = a * exp(i * angle), including complex angles.
-              const rotated = [a[0] * cs - a[1] * sn, a[0] * sn + a[1] * cs];
-              const imaginaryAngle = Array.isArray(angle) || angle instanceof Float64Array ? angle[1] : 0;
-              if (imaginaryAngle === 0) return rotated;
-              const scale = Math.exp(-imaginaryAngle);
-              return [rotated[0] * scale, rotated[1] * scale];
-            };
-            const complexFold = (a) => [Math.abs(a[0]), Math.abs(a[1])];
-            const complexBoxFold = (a, radius) => {
-              const r = Math.abs(complexScalar(radius));
-              const foldValue = (v) => v > r ? 2 * r - v : v < -r ? -2 * r - v : v;
-              return [foldValue(a[0]), foldValue(a[1])];
-            };
-            ${RIEMANN_ZETA_CPU_SOURCE}
-            const z = [zReal, zImag];
-            const c = [cReal, cImag];
-            const iterIndex = Number.isFinite(n) ? n : 0;
-            ${historySource(expr)}
-
-            ${optimizedCode}
-        `
-
-    const compiledFunc = new Function('complexFactorial', 'zReal', 'zImag', 'cReal', 'cImag', 'n', 'history', functionBody)
-      .bind(null, complexFactorial)
-
-    // 関数をテストする
-    const testResult = compiledFunc(0, 0, 0, 0)
-    if (
-      Array.isArray(testResult) &&
-      testResult.length === 2 &&
-      typeof testResult[0] === 'number' &&
-      typeof testResult[1] === 'number'
-    ) {
-      return compiledFunc
-    }
-
-    return null
-  } catch (_e) {
-    return null
-  }
+  const code = parseExpression(expr)
+  parseFormulaEvaluation(code)
+  return code
 }
 
 /**
@@ -647,25 +634,6 @@ function analyzeComplexity(expr) {
   if (powerMatches) complexity += powerMatches.length * 3
 
   return complexity
-}
-
-/**
- * 代数的簡約を適用して式を最適化する
- * @param {string} expr - 最適化対象の式
- * @returns {string} - 最適化済みの式コード
- */
-function optimizeExpression(expr) {
-  try {
-    // 軽微な最適化を適用
-    const optimized = expr
-
-    // 解析して最適化
-    const jsCode = parseExpression(optimized)
-
-    return jsCode
-  } catch (_e) {
-    return null
-  }
 }
 
 // Convert postfix factorials before operator parsing, so they bind to one
@@ -841,10 +809,15 @@ function parseExpression(expr) {
 
   // Convert factorial arguments only after |...| has become a single operand.
   for (let i = 0; i < 20; i++) {
-    const updated = replaceNamedFunction(code, 'factorial', (converted, args) => {
-      if (args.length !== 1) throw new Error('Factorial (!) requires a single operand')
-      return `complexFactorial(${converted})`
-    }, true)
+    const updated = replaceNamedFunction(
+      code,
+      'factorial',
+      (converted, args) => {
+        if (args.length !== 1) throw new Error('Factorial (!) requires a single operand')
+        return `complexFactorial(${converted})`
+      },
+      true,
+    )
     if (updated === code) break
     code = updated
   }
@@ -857,7 +830,7 @@ function parseExpression(expr) {
   // 演算子は汎用式パーサーで扱う
   code = convertGenericExpression(code)
 
-  return `const result = ${code};\nreturn result;`
+  return code
 }
 
 /**

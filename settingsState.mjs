@@ -9,6 +9,44 @@ export const SETTING_CONTROL_IDS = [
   'anim-speed', 'anim-fps', 'anim-auto-adjust', 'anim-min-iterations', 'anim-enable',
 ]
 
+const MAX_LINK_LENGTH = 256 * 1024
+const MAX_LINK_ITERATIONS = 100_000
+const MAX_LINK_SAMPLES = 10_000_000
+const MAX_AUTO_SAMPLE_ITERATIONS = 10_000_000_000
+
+function isFixedPoint(value) {
+  return Number.isInteger(value?.scale) && value.scale >= 0 && value.scale <= 16_384 &&
+    typeof value.bigInt === 'string' && value.bigInt.length <= 8192 && /^-?\d+$/.test(value.bigInt)
+}
+
+function isView(value) {
+  return isFixedPoint(value?.zoom) && /[1-9]/.test(value.zoom.bigInt) && !value.zoom.bigInt.startsWith('-') &&
+    Array.isArray(value.center) && value.center.length === 2 && value.center.every(isFixedPoint)
+}
+
+function boundedInteger(value, fallback, max) {
+  if (typeof value !== 'number' && typeof value !== 'string') return fallback
+  const number = Number(value)
+  return Number.isFinite(number) && number >= 1 ? Math.min(max, Math.floor(number)) : fallback
+}
+
+export function decodePermalinkSettings(encoded) {
+  if (typeof encoded !== 'string' || encoded.length > MAX_LINK_LENGTH) throw new Error('Permalink is too long')
+  const settings = decodeSettings(encoded)
+  if (!isView(settings)) throw new Error('Invalid permalink coordinates')
+  const controls = { ...settings.controls }
+  const maxIter = boundedInteger(settings.max_iter, 1000, MAX_LINK_ITERATIONS)
+  const samples = boundedInteger(controls['buddha-iterations'], 3_000_000, MAX_LINK_SAMPLES)
+  if (controls['buddha-iterations'] !== undefined) controls['buddha-iterations'] = String(samples)
+
+  // 共有リンクから無期限の描画や過大な描画を自動開始しない。
+  const ss = Number(controls.supersampling)
+  const sampleScale = [2, 4, 8].includes(ss) ? ss * ss : 1
+  const buddhaView = settings.buddhaView === true && controls['buddha-continuous'] !== true &&
+    samples * maxIter * sampleScale <= MAX_AUTO_SAMPLE_ITERATIONS
+  return { ...settings, max_iter: maxIter, controls, buddhaView, juliaView: isView(settings.juliaView) ? settings.juliaView : null }
+}
+
 export function readSettingsControls(document) {
   return Object.fromEntries(SETTING_CONTROL_IDS.flatMap((id) => {
     const el = document.getElementById(id)

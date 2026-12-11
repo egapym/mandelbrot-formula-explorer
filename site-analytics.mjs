@@ -1,7 +1,7 @@
 // 開発環境での操作を公開サイトの計測に含めない。
 const measurementId = 'G-4W09FBQQKN'
 const pageLocation = new URL(window.location.href)
-pageLocation.searchParams.delete('params')
+pageLocation.search = ''
 pageLocation.hash = ''
 
 if (pageLocation.hostname === 'mandelbrot-formula-explorer.com') {
@@ -14,7 +14,8 @@ if (pageLocation.hostname === 'mandelbrot-formula-explorer.com') {
   if (document.referrer) {
     const referrer = new URL(document.referrer)
     if (referrer.origin === pageLocation.origin) {
-      referrer.searchParams.delete('params')
+      referrer.search = ''
+      referrer.hash = ''
       config.page_referrer = referrer.href
     }
   }

@@ -20,13 +20,14 @@ import {
   buildBuddhaStops, getBuddhaPalette, setCustomBuddhaColors,
 } from './buddhaPalettes.mjs'
 import { compileIterationFunction, getIterationHistoryRequirements, getParsedExpression, usesIterationHistory } from './customFunctionParser.mjs'
-import { readSettingsControls, writeSettingsControls, encodeSettings, decodeSettings } from './settingsState.mjs'
+import { readSettingsControls, writeSettingsControls, encodeSettings, decodePermalinkSettings } from './settingsState.mjs'
 import { trackSiteEvent } from './site-analytics.mjs'
 import * as favorites from './favorites.js'
 import { functionPresets } from './functionPresets.mjs'
 import * as fxp from './fxp.mjs'
 import * as mcgpu from './mandelbrotCustomWebGPU.mjs'
 import * as mgpu from './mandelbrotWebGPU.mjs'
+import { TRAP_MODE, TRAP_SHAPE } from './orbitTrap.mjs'
 import { OrbitTrapWebGPU } from './orbitTrapBitmapWebGPU.mjs'
 import * as palette from './palette.js'
 import { BAILOUT_SMOOTH, mandelbrot_high_precision } from './sharedCalculations.mjs'
@@ -163,14 +164,21 @@ function _loadImageFromSrc(src) {
   return new Promise((resolve, reject) => {
     const img = new Image()
     img.onload = () => resolve(img)
-    img.onerror = () => reject(new Error('画像の読み込みに失敗しました'))
+    img.onerror = () => reject(new Error('Could not load the image.'))
     img.src = src
   })
 }
 
+const MAX_BITMAP_FILE_SIZE = 16 * 1024 * 1024
+const MAX_BITMAP_DIMENSION = 4096
+const MAX_BITMAP_PIXELS = 8 * 1024 * 1024
+
 function _buildOrbitTrapBitmapRecordFromImage(img) {
-  const w = Math.max(1, img.naturalWidth || img.width)
-  const h = Math.max(1, img.naturalHeight || img.height)
+  const w = img.naturalWidth
+  const h = img.naturalHeight
+  if (!w || !h || w > MAX_BITMAP_DIMENSION || h > MAX_BITMAP_DIMENSION || w * h > MAX_BITMAP_PIXELS) {
+    throw new Error('Choose an image with at most 4096 pixels per side and 8,388,608 pixels in total.')
+  }
   const tmpCanvas = document.createElement('canvas')
   tmpCanvas.width = w
   tmpCanvas.height = h
@@ -196,6 +204,7 @@ function _buildOrbitTrapBitmapRecordFromImage(img) {
 }
 
 async function _loadOrbitTrapBitmapRecordFromBlob(blob) {
+  if (blob.size > MAX_BITMAP_FILE_SIZE) throw new Error('Choose an image smaller than 16 MiB.')
   const url = URL.createObjectURL(blob)
   try {
     const img = await _loadImageFromSrc(url)
@@ -231,57 +240,6 @@ function _applyOrbitTrapBitmapRecord(customPalette, bitmapRecord) {
   }
 
   return true
-}
-
-function _maybeAutoApplyQueryOrbitTrapBitmap() {
-  if (queryOrbitTrapBitmapState.autoApplied || !queryOrbitTrapBitmapState.bitmapRecord) return false
-
-  const customPalette = palette.CUSTOM_ORBIT_TRAP_PALETTE
-  if (!customPalette || paletteComponent?.palette?.id !== 'orbit_trap_custom' || customPalette.trapSpec?.shape !== 'bitmap') {
-    return false
-  }
-
-  if (!_applyOrbitTrapBitmapRecord(customPalette, queryOrbitTrapBitmapState.bitmapRecord)) return false
-
-  queryOrbitTrapBitmapState.autoApplied = true
-  if (typeof queryOrbitTrapBitmapState.applyChanges === 'function') {
-    queryOrbitTrapBitmapState.applyChanges()
-  } else {
-    paletteComponent.notifyListeners()
-    updatePermalink()
-  }
-  return true
-}
-
-async function _ensureQueryOrbitTrapBitmapLoaded() {
-  if (!queryOrbitTrapBitmapState.url) return null
-  if (queryOrbitTrapBitmapState.bitmapRecord) return queryOrbitTrapBitmapState.bitmapRecord
-  if (queryOrbitTrapBitmapState.loadPromise) return queryOrbitTrapBitmapState.loadPromise
-  if (queryOrbitTrapBitmapState.loadAttempted) return null
-
-  queryOrbitTrapBitmapState.loadAttempted = true
-  queryOrbitTrapBitmapState.loadPromise = (async () => {
-    try {
-      const response = await fetch(queryOrbitTrapBitmapState.url)
-      if (!response.ok) {
-        throw new Error(`HTTP ${response.status}`)
-      }
-      const blob = await response.blob()
-      queryOrbitTrapBitmapState.bitmapRecord = await _loadOrbitTrapBitmapRecordFromBlob(blob)
-      _maybeAutoApplyQueryOrbitTrapBitmap()
-      return queryOrbitTrapBitmapState.bitmapRecord
-    } catch (e) {
-      console.warn(
-        `Orbit Trap: クエリパラメータ ${ORBIT_TRAP_BITMAP_URL_QUERY_KEY} の画像読み込みに失敗しました:`,
-        e?.message ? e.message : e,
-      )
-      return null
-    } finally {
-      queryOrbitTrapBitmapState.loadPromise = null
-    }
-  })()
-
-  return queryOrbitTrapBitmapState.loadPromise
 }
 
 // ============================================================================
@@ -400,7 +358,6 @@ const EMBEDDED_INITIAL_ZOOM_CORRECTION = {
   maxFactor: 2,
 }
 const INVERT_SCROLL_QUERY_KEY = 'invertScroll'
-const ORBIT_TRAP_BITMAP_URL_QUERY_KEY = 'orbitTrapBitmapUrl'
 
 function clampNumber(value, min, max) {
   return Math.max(min, Math.min(max, value))
@@ -503,29 +460,6 @@ function applyEmbeddedInitialZoomCorrection(zoom) {
 
 function getInitialFractalZoom(scale = 60) {
   return applyEmbeddedInitialZoomCorrection(fxp.fromNumber(1, scale))
-}
-
-function _getOrbitTrapBitmapUrlFromQuery() {
-  try {
-    const raw = new URL(window.location.href).searchParams.get(ORBIT_TRAP_BITMAP_URL_QUERY_KEY)?.trim()
-    if (!raw) return ''
-    return new URL(raw, window.location.href).href
-  } catch (e) {
-    console.warn(
-      `Orbit Trap: クエリパラメータ ${ORBIT_TRAP_BITMAP_URL_QUERY_KEY} の解析に失敗しました:`,
-      e?.message ? e.message : e,
-    )
-    return ''
-  }
-}
-
-const queryOrbitTrapBitmapState = {
-  url: _getOrbitTrapBitmapUrlFromQuery(),
-  bitmapRecord: null,
-  loadPromise: null,
-  loadAttempted: false,
-  autoApplied: false,
-  applyChanges: null,
 }
 
 // ============================================================================
@@ -2693,10 +2627,8 @@ class PaletteComponent {
               palette.CUSTOM_ORBIT_TRAP_PALETTE._colorPatternId,
             )
           }
-          if (!_maybeAutoApplyQueryOrbitTrapBitmap()) {
-            this.notifyListeners()
-            updatePermalink()
-          }
+          this.notifyListeners()
+          updatePermalink()
         } catch (err) {
           console.warn('Error handling palette select change:', err)
         }
@@ -2811,7 +2743,6 @@ class PaletteComponent {
       // パーマリンクにも反映
       updatePermalink()
     }
-    queryOrbitTrapBitmapState.applyChanges = applyChanges
     this._initOrbitTrapCycleInputs(applyChanges)
     this._updateOrbitTrapPanel(this.palette?.id)
     _applyOrbitTrapSpecToUI(customPalette.trapSpec, customPalette._colorPatternId)
@@ -2821,9 +2752,7 @@ class PaletteComponent {
     shapeSelect?.addEventListener('change', () => {
       customPalette.updateTrapSpec({ shape: shapeSelect.value })
       this._updateOrbitTrapModeVisibility()
-      if (!_maybeAutoApplyQueryOrbitTrapBitmap()) {
-        applyChanges()
-      }
+      applyChanges()
     })
 
     // --- Mode ---
@@ -2949,17 +2878,23 @@ class PaletteComponent {
 
     // --- Bitmap ファイル選択 ---
     const bitmapFileInput = document.getElementById('ot-bitmap-file')
+    let bitmapSelection = 0
     bitmapFileInput?.addEventListener('change', async () => {
+      const selection = ++bitmapSelection
+      bitmapFileInput.setCustomValidity('')
       const file = bitmapFileInput.files?.[0]
       if (!file) return
       try {
         const bitmapRecord = await _loadOrbitTrapBitmapRecordFromBlob(file)
-        // 手動選択があれば、クエリ由来の自動適用で上書きしない。
-        queryOrbitTrapBitmapState.autoApplied = true
+        if (selection !== bitmapSelection || bitmapFileInput.files?.[0] !== file) return
         _applyOrbitTrapBitmapRecord(customPalette, bitmapRecord)
         applyChanges()
       } catch (e) {
-        console.warn('Orbit Trap: ビットマップ画像の読み込みに失敗しました', e?.message ? e.message : e)
+        if (selection !== bitmapSelection || bitmapFileInput.files?.[0] !== file) return
+        bitmapFileInput.value = ''
+        bitmapFileInput.setCustomValidity(e?.message || 'Could not load the image.')
+        bitmapFileInput.reportValidity()
+        bitmapFileInput.setCustomValidity('')
       }
     })
   }
@@ -10437,7 +10372,6 @@ function reset() {
     const preview = document.getElementById('ot-bitmap-preview')
     preview.getContext('2d').clearRect(0, 0, preview.width, preview.height)
     preview.classList.add('d-none')
-    queryOrbitTrapBitmapState.autoApplied = true
     enforceMainGpuState(fractal.fractalType)
     applySettingsControls(initialSettingsControls)
     const jumpTo = document.getElementById('jump-to')
@@ -10562,6 +10496,7 @@ function updatePermalink() {
   if (applyingSettings) return
   const url = new URL(window.location)
   const p = url.searchParams
+  p.delete('orbitTrapBitmapUrl')
   const params = {
     center: fractal.center,
     zoom: fractal.zoom,
@@ -10922,7 +10857,6 @@ async function init() {
   const params = new URL(window.location).searchParams.get('params')
   applyingSettings = true
   initUI()
-  _ensureQueryOrbitTrapBitmapLoaded()
   // resizeTmpCanvas()
   onResize()
   fractal.initPallete()
@@ -10995,16 +10929,31 @@ async function init() {
   }
 }
 
+function restorePermalinkTrapSpec(custom, source) {
+  // リンクから復元するのは描画設定だけ。ピクセルデータはローカルのファイル選択で設定する。
+  const spec = {}
+  if (Object.values(TRAP_MODE).includes(source?.mode)) spec.mode = source.mode
+  if (Object.values(TRAP_SHAPE).includes(source?.shape)) spec.shape = source.shape
+  for (const key of ['size', 'angle', 'tx', 'ty', 'threshold', 'startIter', 'captureStep']) {
+    if (Number.isFinite(source?.[key])) spec[key] = source[key]
+  }
+  const color = _normalizeOrbitTrapColorCode(source?.bitmapBackgroundColor)
+  if (color) spec.bitmapBackgroundColor = color
+  if (spec.threshold === 0) spec.threshold = Infinity
+  custom.updateTrapSpec(spec)
+}
+
 function initFromParams(params) {
   try {
-    const p = decodeSettings(params)
+    const p = decodePermalinkSettings(params)
+    const normalizedFractalParams = normalizeFractalTypeParams(p)
+    getParsedExpression(normalizedFractalParams.iterationFunction)
     applyingSettings = true
     fractal.setZoom(applyEmbeddedInitialZoomCorrection(fxp.fromJSON(p.zoom)))
     fractal.setCenter(p.center.map(fxp.fromJSON))
-    const normalizedFractalParams = normalizeFractalTypeParams(p)
-    fractal.label = p.fractalLabel || functionPresets[0].label
+    fractal.label = typeof p.fractalLabel === 'string' && p.fractalLabel ? p.fractalLabel : functionPresets[0].label
     fractal.max_iter = p.max_iter
-    fractal.smooth = p.smooth
+    if (typeof p.smooth === 'boolean') fractal.smooth = p.smooth
     fractal.fractalType = normalizedFractalParams.fractalType
     fractal.iterationFunction = normalizedFractalParams.iterationFunction
     fractal.dataPresetIndex = normalizedFractalParams.fractalDataPresetIndex
@@ -11015,14 +10964,14 @@ function initFromParams(params) {
     // パラメータ復元時もメイン GPU トグル状態を整える
     enforceMainGpuState(normalizedFractalParams.fractalType)
 
-    const zr = p.z0[0]
-    const zi = p.z0[1]
+    const zr = Number.isFinite(p.z0?.[0]) ? p.z0[0] : 0
+    const zi = Number.isFinite(p.z0?.[1]) ? p.z0[1] : 0
     const elr = document.getElementById('z0-real')
     const eli = document.getElementById('z0-imag')
     if (elr) elr.value = String(zr)
     if (eli) eli.value = String(zi)
-    fractal.z0Real = Number.isNaN(Number(zr)) ? 0 : Number(zr)
-    fractal.z0Imag = Number.isNaN(Number(zi)) ? 0 : Number(zi)
+    fractal.z0Real = zr
+    fractal.z0Imag = zi
 
     // fractalType に関係なく z0 入力は常に有効にしておく
     if (elr) elr.disabled = false
@@ -11043,8 +10992,13 @@ function initFromParams(params) {
     paletteComponent._syncOrbitTrapCycleInputs()
     if (p.palette) {
       paletteComponent.setPalette(palette.getPalette(p.palette.id))
-      paletteComponent.setDensity(p.palette.density)
-      paletteComponent.setRotate(p.palette.rotate)
+      for (const [key, setValue] of [
+        ['density', (value) => paletteComponent.setDensity(value)],
+        ['rotate', (value) => paletteComponent.setRotate(value)],
+      ]) {
+        const value = p.palette[key]
+        if ((typeof value === 'number' || typeof value === 'string') && Number.isFinite(Number(value))) setValue(value)
+      }
 
       // custom OrbitTrap パレットなら追加情報も復元する
       if (p.palette.id === 'orbit_trap_custom') {
@@ -11054,13 +11008,7 @@ function initFromParams(params) {
           custom.setColorPattern(p.palette.colorPattern)
         }
         // Trap spec
-        if (p.palette.trapSpec) {
-          const spec = { ...p.palette.trapSpec }
-          // 保存時に 0 としていた threshold は、復元時に Infinity へ戻す
-          if (spec.threshold === 0) spec.threshold = Infinity
-          custom.updateTrapSpec(spec)
-          _maybeAutoApplyQueryOrbitTrapBitmap()
-        }
+        restorePermalinkTrapSpec(custom, p.palette.trapSpec)
         _applyOrbitTrapSpecToUI(custom.trapSpec, custom._colorPatternId)
       }
     }
@@ -11073,15 +11021,7 @@ function initFromParams(params) {
 
     if (p.orbitTrap) {
       const custom = palette.CUSTOM_ORBIT_TRAP_PALETTE
-      // Ignore image data embedded by a permalink created before image data was
-      // excluded from URLs. Uploads stay local to the browser session.
-      const spec = { ...p.orbitTrap.trapSpec }
-      delete spec.bitmapData
-      delete spec.bitmapWidth
-      delete spec.bitmapHeight
-      delete spec.bitmapVersion
-      if (spec.threshold === 0) spec.threshold = Infinity
-      custom.updateTrapSpec(spec)
+      restorePermalinkTrapSpec(custom, p.orbitTrap.trapSpec)
       if (p.orbitTrap.colorPattern) custom.setColorPattern(p.orbitTrap.colorPattern)
       _applyOrbitTrapSpecToUI(custom.trapSpec, custom._colorPatternId)
     }

@@ -1,11 +1,22 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { SETTING_CONTROL_IDS, readSettingsControls, writeSettingsControls,
-  encodeSettings, decodeSettings } from '../settingsState.mjs'
+  encodeSettings, decodeSettings, decodePermalinkSettings } from '../settingsState.mjs'
 
 const settings = { label: '日本語 🌀', controls: { gpu: false }, orbitTrap: { threshold: 0 } }
 assert.deepEqual(decodeSettings(encodeSettings(settings)), settings)
 assert.deepEqual(decodeSettings(btoa(JSON.stringify({ label: 'Lava é' }))), { label: 'Lava é' })
+const zero = { bigInt: '0', scale: 60 }
+const view = { zoom: { bigInt: '1152921504606846976', scale: 60 }, center: [zero, zero] }
+const restore = (settings) => decodePermalinkSettings(encodeSettings({ ...view, ...settings }))
+assert.equal(restore({ max_iter: 1000, buddhaView: true }).buddhaView, true)
+assert.equal(restore({ max_iter: 1000, buddhaView: true, controls: { 'buddha-continuous': true } }).buddhaView, false)
+const oversized = restore({ max_iter: 1e14, buddhaView: true, controls: { 'buddha-iterations': '999999999' } })
+assert.equal(oversized.max_iter, 100_000)
+assert.equal(oversized.controls['buddha-iterations'], '10000000')
+assert.equal(oversized.buddhaView, false)
+assert.throws(() => restore({ zoom: { ...view.zoom, scale: 2 ** 30 } }), /Invalid permalink coordinates/)
+assert.throws(() => decodePermalinkSettings('A'.repeat(256 * 1024 + 1)), /Permalink is too long/)
 const controls = new Map(SETTING_CONTROL_IDS.map((id) => [id, { value: '1', type: 'number' }]))
 controls.set('gpu', { type: 'checkbox', checked: false, disabled: true })
 controls.set('orbit-mode', { tagName: 'SELECT', type: 'select-one', value: 'lines', options: [{ value: 'lines' }, { value: 'dots' }] })
@@ -33,8 +44,11 @@ for (const match of html.matchAll(/<(input|select)\b[^>]*\bid="([^"]+)"[^>]*>/gs
 const appSource = readFileSync(new URL('../index.js', import.meta.url), 'utf8')
 assert.match(appSource, /delete spec\.bitmapData[\s\S]*delete spec\.bitmapWidth[\s\S]*delete spec\.bitmapHeight/,
   'Permalinks must omit uploaded bitmap data')
-assert.match(appSource, /const spec = \{ \.\.\.p\.orbitTrap\.trapSpec \}[\s\S]*delete spec\.bitmapData[\s\S]*custom\.updateTrapSpec\(spec\)/,
-  'Legacy permalink bitmap data must be ignored')
+assert.match(appSource, /restorePermalinkTrapSpec\(custom, p\.palette\.trapSpec\)/)
+assert.match(appSource, /restorePermalinkTrapSpec\(custom, p\.orbitTrap\.trapSpec\)/)
+const trapRestoreSource = appSource.slice(appSource.indexOf('function restorePermalinkTrapSpec('), appSource.indexOf('function initFromParams('))
+assert.doesNotMatch(trapRestoreSource, /bitmapData|bitmapWidth|bitmapHeight|\.\.\.source/,
+  'Legacy permalink bitmap data and unspecified keys must be ignored')
 assert.doesNotMatch(appSource, /encodeBytes\(spec\.bitmapData\)|decodeBytes\(spec\.bitmapData\)/,
   'Bitmap bytes must not be encoded into or decoded from permalinks')
 assert.match(appSource, /const selectedPresetValue = DOM\.fractalTypeSelect\.value[\s\S]*const selectedPreset = functionPresets\[selectedPresetIndex\]/,

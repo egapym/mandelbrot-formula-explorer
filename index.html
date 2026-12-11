@@ -6,6 +6,7 @@
 <html lang="en" data-bs-theme="light">
   <head>
     <meta charset="UTF-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://www.googletagmanager.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.google-analytics.com https://*.googletagmanager.com; connect-src 'self' blob: https://*.google-analytics.com https://*.analytics.google.com https://*.googletagmanager.com; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'" />
     <title>Mandelbrot Formula Explorer | Mandelbrot Set Viewer</title>
     <script type="module" src="./site-analytics.mjs"></script>
     <meta
@@ -34,11 +35,7 @@
         "url": "https://mandelbrot-formula-explorer.com/"
       }
     </script>
-    <script>
-      if (new URLSearchParams(window.location.search).get('embedded') === 'true') {
-        document.documentElement.classList.add('embedded-mode')
-      }
-    </script>
+    <script src="./embedded-mode.js"></script>
     <link rel="stylesheet" href="./style.css" />
     <link rel="icon" type="image/x-icon" href="favicon.ico" />
     <link href="bootstrap.min.css" rel="stylesheet" />
