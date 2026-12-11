@@ -70,8 +70,8 @@ export const functionPresets = [
     zoom: 1.9e2,
   },
   {
-    expr: 'converge(z+c, z - (z^3-1)/(3*z^2), z^3-1, 1e-5)',
-    label: 'Newton · Cubic Basins',
+    expr: 'converge(z+c, (2*z^3+1)/(3*z^2), z^3-1, 1e-5)',
+    label: 'Newton · Cube Roots of Unity',
     palette: 'convergence',
   },
   {

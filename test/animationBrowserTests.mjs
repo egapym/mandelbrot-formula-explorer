@@ -227,7 +227,7 @@ async function gpuChecks() {
     }
     const convergence = fixture(device, 'direct')
     try {
-      convergence.view.iterationFunction = functionPresets.find(({ label }) => label === 'Newton · Cubic Basins').expr
+      convergence.view.iterationFunction = functionPresets.find(({ label }) => label === 'Newton · Cube Roots of Unity').expr
       convergence.view.paletteComponent.palette = getPalette('convergence')
       const blob = await convergence.session.render(frame, new AbortController().signal)
       assert(convergence.receivedRgba(), 'Newton supersampling did not render per-sample colors')

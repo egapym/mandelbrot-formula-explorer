@@ -89,7 +89,7 @@ async function run() {
     }
 
     const roots = [[1, 0], [-0.5, Math.sqrt(3) / 2], [-0.5, -Math.sqrt(3) / 2]]
-    const newton = functionPresets.find((preset) => preset.label === 'Newton · Cubic Basins').expr
+    const newton = functionPresets.find((preset) => preset.label === 'Newton · Cube Roots of Unity').expr
     for (const [real, imag] of roots) {
       const point = [fxp.fromNumber(0.9 * real), fxp.fromNumber(-0.9 * imag)]
       for (const fractalType of ['custom', 'julia-custom']) {
