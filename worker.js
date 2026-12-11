@@ -66,11 +66,11 @@ async function processTask(message) {
   }
 
   // カスタム系は専用実装を使う
-  // Julia は深いズームを想定しないため常に Float 実装を使う
+  // Julia と周期パレットは摂動法の描画経路を通さない。
   const implPromise =
     message.fractalType === 'custom' || message.fractalType === 'julia-custom'
       ? mandelbrotCustom
-      : message.fractalType === 'julia'
+      : message.fractalType === 'julia' || message.periodRotation != null
         ? mandelbrotFloat
         : message.requiredPrecision > 1020
           ? mandelbrotPerturbationExtFloat
@@ -93,7 +93,7 @@ function sendResult(result, answers = [result]) {
       // Large trap/bitmap configuration stays in this Worker, rather than
       // being cloned back to the main thread with every tile.
       delete answer.task.trapSpec
-      for (const name of ['values', 'smooth', 'signs', 'zreal', 'zimag', 'otData', 'rgba']) {
+      for (const name of ['values', 'smooth', 'signs', 'zreal', 'zimag', 'otData', 'rgba', 'orbitPeriods']) {
         if (answer[name]?.buffer) transfers.push(answer[name].buffer)
       }
     }

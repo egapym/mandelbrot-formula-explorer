@@ -27,6 +27,7 @@ import { functionPresets } from './functionPresets.mjs'
 import * as fxp from './fxp.mjs'
 import * as mcgpu from './mandelbrotCustomWebGPU.mjs'
 import * as mgpu from './mandelbrotWebGPU.mjs'
+import { drawOrbitPeriodLabels } from './orbitPeriodLabels.mjs'
 import { TRAP_MODE, TRAP_SHAPE } from './orbitTrap.mjs'
 import { OrbitTrapWebGPU } from './orbitTrapBitmapWebGPU.mjs'
 import * as palette from './palette.js'
@@ -919,7 +920,7 @@ class Mandelbrot {
       this.zoom.multiply(fxp.fromNumber(this.width).withScale(this.zoom.scale)).bits() +
       PRECISION_CONSTANTS.PRECISION_MARGIN
     // 極端なズームでも 1px 分の移動量が 0 に丸められないよう、精度に少し余裕を持たせる
-    if (this.useGpu) {
+    if (this.useGpu && !this.paletteComponent.palette.colorsOrbitPeriod) {
       this.precision = Math.max(PRECISION_CONSTANTS.MIN_GPU_PRECISION, Math.ceil(this.requiredPrecision / 8) * 8)
     } else {
       this.precision = Math.max(PRECISION_CONSTANTS.MIN_CPU_PRECISION, this.requiredPrecision)
@@ -982,8 +983,11 @@ class Mandelbrot {
       const newOrbitTrapGpuRenderKey = useOrbitTrapGpu ? _orbitTrapGpuRenderKey(paletteObj) : null
       const convergence = palette.getConvergenceSupersampling(this.paletteComponent, this.iterationFunction, this.renderSupersampling)
       const convergenceChanged = JSON.stringify(convergence) !== JSON.stringify(this._convergenceSupersampling ?? null)
+      const periodRotation = paletteObj.colorsOrbitPeriod ? Number(this.paletteComponent.rotate) : null
+      const periodLabelsChanged = !!paletteObj.showPeriodLabels !== !!this._showPeriodLabels
       if (
-        convergenceChanged || newTrapKey !== this._lastTrapSpecKey ||
+        convergenceChanged || periodLabelsChanged || periodRotation !== (this._periodRotation ?? null) ||
+        newTrapKey !== this._lastTrapSpecKey ||
         newOrbitTrapGpuRenderKey !== this._lastOrbitTrapGpuRenderKey
       ) {
         this.render(true)
@@ -991,7 +995,7 @@ class Mandelbrot {
       }
       // Full GPU coloring does not keep CPU otData in sync, so avoid repainting
       // the current RGBA frame through the CPU palette path.
-      if (useOrbitTrapGpu || convergence) return
+      if (useOrbitTrapGpu || convergence || periodRotation != null) return
       const lastScreenNr = this.jobLevel < 1 ? this.offscreens.length : this.jobLevel - 1
       for (let screenNr = 0; screenNr <= lastScreenNr; screenNr++) {
         this.offscreens[screenNr]?.render(this.palette, this.max_iter, this.smooth, this.paletteComponent.palette, this.paletteComponent.rotate)
@@ -1163,6 +1167,8 @@ class Mandelbrot {
             smooth: this.smooth,
             supersampling: screen.scale === 1 ? this.renderSupersampling : 0, // Only on final pass
             convergenceSupersampling: screen.scale === 1 ? this._convergenceSupersampling : null,
+            periodRotation: this._periodRotation,
+            showPeriodLabels: screen.last && this._showPeriodLabels,
             maxIter: this.max_iter,
             precision: this.precision,
             requiredPrecision: this.requiredPrecision,
@@ -1274,7 +1280,7 @@ class Mandelbrot {
     for (let row = 0; row < task.h; row++) {
       const offset = (task.yOffset + row) * offscreen.buffer.width + task.xOffset
       if (answer.rgba) {
-        offscreen.buffer.data.set(answer.rgba.subarray(row * task.w * 4, (row + 1) * task.w * 4), offset * 4)
+        offscreen.writeRgbaTileRow(answer, row, offset)
         continue
       }
       offscreen.values.set(answer.values.subarray(row * task.w, (row + 1) * task.w), offset)
@@ -1298,7 +1304,7 @@ class Mandelbrot {
 
     this.tasksLeft--
     if (this.tasksLeft === 0) {
-      if (answer.rgba) offscreen.renderRgba()
+      if (answer.rgba) offscreen.renderRgba(undefined, !!answer.orbitPeriods)
       else offscreen.render(this.palette, this.max_iter, this.smooth, this.paletteComponent.palette, this.paletteComponent.rotate)
       // この段階の CPU 描画が成功したら、必要に応じてエラー表示を消す
       // ただしワーカー側でエラーが出ている間は勝手に消さない
@@ -1588,6 +1594,10 @@ class Mandelbrot {
     this._convergenceSupersampling = palette.getConvergenceSupersampling(
       this.paletteComponent, this.iterationFunction, this.renderSupersampling,
     )
+    const periodRotation = this.paletteComponent.palette.colorsOrbitPeriod ? Number(this.paletteComponent.rotate) : null
+    if ((periodRotation != null) !== (this._periodRotation != null)) this._updatePrecision()
+    this._periodRotation = periodRotation
+    this._showPeriodLabels = !!this.paletteComponent.palette.showPeriodLabels
     this._lastTrapSpecKey = _trapSpecKey(this.paletteComponent.palette.trapSpec)
     this._lastOrbitTrapGpuRenderKey = null
     this.currentInteractionGpuRedraw = !!this.interactiveGpuRedraw
@@ -1730,14 +1740,17 @@ class JuliaRenderer {
     const newOrbitTrapGpuRenderKey = useOrbitTrapGpu ? _orbitTrapGpuRenderKey(paletteObj) : null
     const convergence = palette.getConvergenceSupersampling(this.paletteComponent, this.iterationFunction, this.supersampling)
     const convergenceChanged = JSON.stringify(convergence) !== JSON.stringify(this._convergenceSupersampling ?? null)
+    const periodRotation = paletteObj.colorsOrbitPeriod ? Number(this.paletteComponent.rotate) : null
+    const periodLabelsChanged = !!paletteObj.showPeriodLabels !== !!this._showPeriodLabels
     if (
-      convergenceChanged || newTrapKey !== this._lastTrapSpecKey ||
+      convergenceChanged || periodLabelsChanged || periodRotation !== (this._periodRotation ?? null) ||
+      newTrapKey !== this._lastTrapSpecKey ||
       newOrbitTrapGpuRenderKey !== this._lastOrbitTrapGpuRenderKey
     ) {
       this.render()
       return
     }
-    if (useOrbitTrapGpu || convergence) return
+    if (useOrbitTrapGpu || convergence || periodRotation != null) return
     // GPU 描画では jobLevel が最終 offscreen を指したまま完了する。
     // CPU と同じ jobLevel - 1 にすると、表示中の最終フレームが再着色されない。
     const lastScreenNr = this._canUseGpu()
@@ -1949,6 +1962,8 @@ class JuliaRenderer {
           smooth: this.smooth,
           supersampling: screen.scale === 1 ? this.supersampling : 0,
           convergenceSupersampling: screen.scale === 1 ? this._convergenceSupersampling : null,
+          periodRotation: this._periodRotation,
+          showPeriodLabels: screen.last && this._showPeriodLabels,
           maxIter: this.max_iter,
           precision: this.precision,
           requiredPrecision: 64,
@@ -2081,7 +2096,7 @@ class JuliaRenderer {
     for (let row = 0; row < task.h; row++) {
       const offset = (task.yOffset + row) * offscreen.buffer.width + task.xOffset
       if (answer.rgba) {
-        offscreen.buffer.data.set(answer.rgba.subarray(row * task.w * 4, (row + 1) * task.w * 4), offset * 4)
+        offscreen.writeRgbaTileRow(answer, row, offset)
         continue
       }
       offscreen.values.set(answer.values.subarray(row * task.w, (row + 1) * task.w), offset)
@@ -2105,7 +2120,7 @@ class JuliaRenderer {
     this.tasksLeft--
     if (this.progress) this.progress.update()
     if (this.tasksLeft === 0) {
-      if (answer.rgba) offscreen.renderRgba()
+      if (answer.rgba) offscreen.renderRgba(undefined, !!answer.orbitPeriods)
       else offscreen.render(this.palette, this.max_iter, this.smooth, this.paletteComponent.palette, this.paletteComponent.rotate)
       this.startNextJob()
     }
@@ -2165,6 +2180,8 @@ class JuliaRenderer {
     this._convergenceSupersampling = palette.getConvergenceSupersampling(
       this.paletteComponent, this.iterationFunction, this.supersampling,
     )
+    this._periodRotation = this.paletteComponent.palette.colorsOrbitPeriod ? Number(this.paletteComponent.rotate) : null
+    this._showPeriodLabels = !!this.paletteComponent.palette.showPeriodLabels
     this._lastTrapSpecKey = _trapSpecKey(this.paletteComponent.palette.trapSpec)
     this._lastOrbitTrapGpuRenderKey = null
     this.startNextJob()
@@ -2199,9 +2216,25 @@ class Offscreen {
     this.smoothbuffer = this.smoothscreencontext.createImageData(this.smoothscreen.width, this.smoothscreen.height)
   }
 
-  renderRgba(rgba) {
+  writeRgbaTileRow(answer, row, offset) {
+    const width = answer.task.w
+    const start = row * width
+    const end = start + width
+    this.buffer.data.set(answer.rgba.subarray(start * 4, end * 4), offset * 4)
+    if (answer.orbitPeriods) {
+      this.orbitPeriods ??= new Uint8Array(this.buffer.width * this.buffer.height)
+      this.orbitPeriods.set(answer.orbitPeriods.subarray(start, end), offset)
+    }
+  }
+
+  renderRgba(rgba, showPeriodLabels = false) {
     if (rgba) this.buffer.data.set(rgba)
     this.offscreencontext.putImageData(this.buffer, 0, 0)
+    if (showPeriodLabels && this.orbitPeriods) {
+      const pixelRatio = this.canvas.clientWidth ? this.canvas.width / this.canvas.clientWidth : 1
+      drawOrbitPeriodLabels(this.offscreencontext, this.orbitPeriods, pixelRatio)
+    }
+    this.orbitPeriods = null
     this.maincontext.imageSmoothingEnabled = false
     this.maincontext.drawImage(
       this.offscreen,
@@ -2627,6 +2660,7 @@ class PaletteComponent {
           const opt = document.createElement('option')
           opt.value = p.id
           opt.textContent = p.name
+          if (p.colorsOrbitPeriod) opt.title = 'Color bounded orbits by detected period (CPU)'
           if (p.id === this.palette.id) opt.selected = true
           paletteSelect.appendChild(opt)
         }
@@ -2699,6 +2733,10 @@ class PaletteComponent {
   setPalette(palette) {
     if (!palette) return
     this.palette = palette
+    this.densitySlider.disabled = !!palette.colorsOrbitPeriod
+    if (this.densityInput) this.densityInput.disabled = !!palette.colorsOrbitPeriod
+    const resetDensity = document.getElementById('reset-palette-density')
+    if (resetDensity) resetDensity.disabled = !!palette.colorsOrbitPeriod
     document.getElementById('mandelbrot-custom-panel')?.classList.toggle(
       'd-none', palette.id !== 'mandelbrot_custom',
     )

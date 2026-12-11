@@ -963,6 +963,42 @@ class ConvergencePalette extends NormalPalette {
   }
 }
 
+export const MAX_ORBIT_PERIOD = 64
+
+export function orbitPeriodRgb(period, rotate) {
+  if (period < 0) return [255, 255, 255]
+  if (period === 0) return [50, 54, 64]
+  const hue = 0.53 + (period - 1) * 0.61803398875 + rotate / 360
+  return hslToRgb(hue - Math.floor(hue), 0.78, 0.55)
+}
+
+class OrbitPeriodPalette extends NormalPalette {
+  constructor(showPeriodLabels = false) {
+    super()
+    this.id = showPeriodLabels ? 'orbit_period_labels' : 'orbit_period'
+    this.name = showPeriodLabels ? 'Orbit Period (Labels)' : 'Orbit Period'
+    // f32 の丸めで、同じ軌道の近接点が別の周期として検出されるため、CPU 描画に統一する。
+    this.requiresCpu = true
+    this.supportsSmooth = false
+    this.colorsOrbitPeriod = true
+    this.showPeriodLabels = showPeriodLabels
+    this.inSetColor = orbitPeriodRgb(0, 0)
+  }
+
+  getColor() {
+    return orbitPeriodRgb(-1, 0)
+  }
+
+  renderPreview(ctx, width, height, _lookup, rotate) {
+    const count = 10
+    for (let i = 0; i < count; i++) {
+      const x = Math.floor((i * width) / count)
+      ctx.fillStyle = `rgb(${orbitPeriodRgb(i - 1, rotate).join(',')})`
+      ctx.fillRect(x, 0, Math.floor(((i + 1) * width) / count) - x, height)
+    }
+  }
+}
+
 export const PALETTES = [
   MANDELBROT,
   BLUE_GOLD,
@@ -977,6 +1013,8 @@ export const PALETTES = [
   new InvertedSingleColorPalette('white_black', 'Pure W/B', [0, 0, 0], [255, 255, 255]),
   new StripePalette(),
   new GridPalette(),
+  new OrbitPeriodPalette(),
+  new OrbitPeriodPalette(true),
   new ConvergencePalette(),
   CUSTOM_MANDELBROT_PALETTE,
   OT_CROSS_COSINE,

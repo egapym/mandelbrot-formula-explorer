@@ -3,6 +3,7 @@
  * @modified
  */
 
+import { renderOrbitPeriod } from './orbitPeriod.mjs'
 import { calculatePixelOrbitTrap } from './orbitTrap.mjs'
 import { createOrbitTrapSupersampler } from './palette.js'
 import { BAILOUT_SMOOTH } from './sharedCalculations.mjs'
@@ -29,6 +30,8 @@ export class MandelbrotFloat {
   }
 
   async process(task) {
+    if (task.periodRotation != null) return renderOrbitPeriod(task, this.ctx)
+
     // タスクからフラクタル種別を受け取る
     this.fractalType = task.fractalType || 'mandelbrot'
 

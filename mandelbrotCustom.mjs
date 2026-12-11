@@ -5,6 +5,7 @@
  */
 
 import { compileIterationFunction, isConvergenceIteration, usesIterationHistory } from './customFunctionParser.mjs'
+import { renderOrbitPeriod } from './orbitPeriod.mjs'
 import { calculatePixelOrbitTrap } from './orbitTrap.mjs'
 import { OrbitReplay } from './orbitReplay.mjs'
 import { convergenceLight, convergenceRgb, createOrbitTrapSupersampler } from './palette.js'
@@ -136,6 +137,8 @@ export class MandelbrotCustom {
         this.compiledFunction = createDefaultIterationFunction()
       }
     }
+
+    if (task.periodRotation != null) return renderOrbitPeriod(task, this.ctx, this.compiledFunction, SAFE_SENTINEL)
 
     // フレーム境界を虚数軸に変換し、反復と履歴はそのまま複素平面で扱う。
     const [left, screenTop] = task.frameTopLeft

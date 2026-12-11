@@ -4,10 +4,12 @@ import { compileIterationFunction } from '../customFunctionParser.mjs'
 import * as fxp from '../fxp.mjs'
 import { MandelbrotCustom } from '../mandelbrotCustom.mjs'
 import { MandelbrotFloat } from '../mandelbrotFloat.mjs'
+import { findOrbitPeriodLabels } from '../orbitPeriodLabels.mjs'
 import { calculatePixelOrbitTrap, TRAP_MODE, TRAP_SHAPE } from '../orbitTrap.mjs'
 import { OrbitReplay } from '../orbitReplay.mjs'
 import {
   COLOR_PATTERN, CustomOrbitTrapPalette, DEFAULT_ORBIT_TRAP_PATTERN_COLORS, getPalette, initPallet, makeOrbitTrapColorFn,
+  orbitPeriodRgb,
 } from '../palette.js'
 
 const context = { shouldStop: () => false }
@@ -28,6 +30,143 @@ const baseTask = {
   juliaRe: -0.7,
   juliaIm: 0.2,
 }
+
+function periodTask(re, im = 0) {
+  const point = [fxp.fromNumber(re, 128), fxp.fromNumber(-im, 128)]
+  return {
+    ...baseTask,
+    w: 1, h: 1, frameWidth: 1, frameHeight: 1,
+    frameTopLeft: point, frameBottomRight: point,
+    fractalType: 'mandelbrot', requiredPrecision: 58,
+    maxIter: 300, z0Real: 0, z0Imag: 0, periodRotation: 0,
+  }
+}
+
+test('Orbit Period distinguishes the shortest period, unresolved orbits and escapes', async () => {
+  const standard = new MandelbrotFloat(context)
+  const custom = new MandelbrotCustom(context)
+  for (const [re, im, period] of [[0, 0, 1], [-1, 0, 2], [-0.1225611669, 0.7448617666, 3], [-2, 0, 1], [1, 0, -1], [0.25, 0, 0]]) {
+    const task = periodTask(re, im)
+    const expected = period < 0
+      ? Uint8ClampedArray.of(255, 255, 255, 255)
+      : Uint8ClampedArray.of(...orbitPeriodRgb(period, 0), 255)
+    assert.deepEqual((await standard.process(task)).rgba, expected, `Mandelbrot c=${re}+${im}i`)
+    assert.deepEqual((await standard.process({ ...task, requiredPrecision: 90 })).rgba, expected, 'fixed-point')
+    assert.deepEqual((await custom.process({ ...task, fractalType: 'custom', iterationFunction: 'z*z+c' })).rgba, expected, 'custom')
+  }
+})
+
+test('Orbit Period applies rotation to Julia and preserves history in custom formulas', async () => {
+  const task = { ...periodTask(0), fractalType: 'julia', juliaRe: -1, juliaIm: 0, periodRotation: 90 }
+  const { rgba } = await new MandelbrotFloat(context).process(task)
+  assert.deepEqual(rgba, Uint8ClampedArray.of(...orbitPeriodRgb(2, 90), 255))
+
+  const custom = new MandelbrotCustom(context)
+  const delayed = await custom.process({
+    ...task, fractalType: 'julia-custom', frameTopLeft: [fxp.fromNumber(1), fxp.fromNumber(0)],
+    iterationFunction: '-zDelay(1)',
+  })
+  assert.deepEqual(delayed.rgba, Uint8ClampedArray.of(...orbitPeriodRgb(4, 90), 255))
+  const escape = await custom.process({ ...task, fractalType: 'julia-custom', iterationFunction: 'mod(n, 95)/20' })
+  assert.deepEqual(escape.rgba, Uint8ClampedArray.of(...orbitPeriodRgb(-1, 90), 255))
+})
+
+test('Orbit Period supersampling averages colors across a period boundary', async () => {
+  const task = {
+    ...periodTask(-2), frameBottomRight: [fxp.fromNumber(2, 128), fxp.fromNumber(0, 128)], supersampling: 2,
+  }
+  const renderer = new MandelbrotFloat(context)
+  const { rgba, orbitPeriods } = await renderer.process({ ...task, showPeriodLabels: true })
+  const inside = orbitPeriodRgb(2, 0)
+  const outside = orbitPeriodRgb(-1, 0)
+  assert.deepEqual(rgba, Uint8ClampedArray.of(...inside.map((value, i) => (value + outside[i]) / 2), 255))
+  assert.deepEqual(orbitPeriods, Uint8Array.of(0))
+  assert.deepEqual(
+    (await renderer.process({ ...periodTask(-1), showPeriodLabels: true, supersampling: 2 })).orbitPeriods,
+    Uint8Array.of(2),
+  )
+  assert.equal((await renderer.process(task)).orbitPeriods, null)
+})
+
+test('Orbit Period labels use the largest fitting size, then the nearest position to the center', () => {
+  const width = 22
+  const height = 11
+  const periods = new Uint8Array(width * height)
+  function fill(left, top, w, h, period) {
+    for (let y = top; y < top + h; y++) periods.fill(period, y * width + left, y * width + left + w)
+  }
+  fill(1, 1, 9, 9, 2)
+  fill(4, 4, 3, 3, 0) // 中央が空いた領域
+  fill(11, 1, 3, 3, 2) // 同じ周期の別領域
+  fill(16, 1, 3, 6, 13) // 2 桁のラベル幅より細い領域
+  fill(19, 7, 3, 3, 4)
+
+  const measure = (period) => ({ width: period < 10 ? 1 : 2, height: 1 })
+  const labels = findOrbitPeriodLabels(periods, width, height, measure, { minSize: 2, maxSize: 10, padding: 0 })
+  const [ring, separate, other] = labels
+  assert.equal(ring.period, 2)
+  assert.equal(ring.size, 3)
+  assert.equal((ring.x - 5.5) ** 2 + (ring.y - 5.5) ** 2, 9)
+  assert.deepEqual(separate, { period: 2, size: 3, x: 12.5, y: 2.5, left: 11, top: 1, right: 14, bottom: 4 })
+  assert.deepEqual(other, { period: 4, size: 3, x: 20.5, y: 8.5, left: 19, top: 7, right: 22, bottom: 10 })
+  assert.equal(labels.length, 3)
+})
+
+test('Orbit Period labels fit the glyph aspect ratio and reserve space for the outline', () => {
+  const width = 16
+  const height = 8
+  const periods = new Uint8Array(width * height).fill(13)
+  const measure = () => ({ width: 2, height: 1 })
+  const [label] = findOrbitPeriodLabels(periods, width, height, measure, { minSize: 1, maxSize: 12, padding: 1 })
+  assert.deepEqual(label, { period: 13, size: 6, x: 8, y: 4, left: 0, top: 0, right: 16, bottom: 8 })
+  const [capped] = findOrbitPeriodLabels(periods, width, height, measure, { minSize: 1, maxSize: 4, padding: 1 })
+  assert.equal(capped.size, 4)
+  assert.deepEqual([capped.x, capped.y], [8, 4])
+})
+
+test('Julia centers a label in each disconnected region of the same period', () => {
+  const width = 20
+  const height = 10
+  const periods = new Uint8Array(width * height)
+  for (let y = 0; y < height; y++) periods.fill(2, y * width, y * width + 6)
+  for (let y = 3; y < 7; y++) periods.fill(2, y * width + 8, y * width + 12)
+  const measure = () => ({ width: 1, height: 1 })
+  const opts = { minSize: 2, maxSize: 10, padding: 0 }
+  assert.equal(findOrbitPeriodLabels(periods, width, height, measure, opts).length, 2)
+  const labels = findOrbitPeriodLabels(periods, width, height, measure, opts)
+  assert.deepEqual(labels.map(({ period, x, y }) => [period, x, y]), [[2, 3, 5], [2, 10, 5]])
+})
+
+test('Julia uses a wide part of the region when another period occupies the center', () => {
+  const width = 200
+  const height = 140
+  const periods = new Uint8Array(width * height)
+  for (let y = 20; y < 120; y++) periods.fill(2, y * width + 20, y * width + 180)
+  for (let y = 62; y < 78; y++) periods.fill(1, y * width + 28, y * width + 172)
+  const measure = () => ({ width: 1, height: 1 })
+  const [outer, inner] = findOrbitPeriodLabels(periods, width, height, measure, {
+    minSize: 7, maxSize: 36, padding: 1,
+  })
+  assert.deepEqual([outer.period, outer.size, outer.x, Math.abs(outer.y - 70)], [2, 36, 100, 27])
+  assert.deepEqual([inner.period, inner.size, inner.x, inner.y], [1, 14, 100, 70])
+})
+
+test('Julia labels each period independently and skips a period whose regions are too small', () => {
+  const width = 30
+  const height = 10
+  const periods = new Uint8Array(width * height)
+  for (let y = 2; y < 8; y++) {
+    periods.fill(5, y * width + 1, y * width + 6)
+    periods.fill(5, y * width + 9, y * width + 12)
+    periods.fill(1, y * width + 15, y * width + 21)
+    periods.fill(15, y * width + 23, y * width + 27)
+  }
+  periods[29] = 20
+  const labels = findOrbitPeriodLabels(periods, width, height, (period) => ({ width: period < 10 ? 1 : 2, height: 1 }), {
+    minSize: 2, maxSize: 10, padding: 0,
+  })
+  assert.deepEqual(labels.map(({ period, x, y }) => [period, x, y]), [[5, 3.5, 5], [5, 10.5, 5], [1, 18, 5], [15, 25, 5]])
+})
 
 // Always compute the trap in a second pass, independent of the recorded trace.
 class SeparateTrapRenderer extends MandelbrotCustom {
