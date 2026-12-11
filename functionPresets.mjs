@@ -108,5 +108,5 @@ export const functionPresets = [
   { expr: '((1/z)/c)*(z+1/z)', z0Real: 1, z0Imag: 0 },
   { expr: 'conj(c/z)^2 + z', z0Real: 1, z0Imag: 0 },
   { expr: 'rotate(c,-n)*(z+1/z)', label: 'Nebula Dragon(Buddhabrot)', z0Real: 1, z0Imag: 0 },
-  { expr: 'c^2*(z^2+1/(2*z^2))', z0Real: 0, z0Imag: 0 },
+  { expr: 'c^2*(z^2+1/(2*z^2))', z0Real: 1, z0Imag: 0 },
 ]
